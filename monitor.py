@@ -10,11 +10,15 @@ from pathlib import Path
 import rumps
 
 GEMINI_DIR = Path.home() / ".gemini"
+HISTORY_DB = Path.home() / ".agy-monitor" / "history.db"
 PORT = 4599
 WINDOW_HOURS = 5
+RETENTION_DAYS = 365
+SCAN_LOOKBACK_DAYS = 35
 
 _stat_cache = {}
 _parsed_cache = {}
+_db_lock = threading.Lock()
 
 
 def parse_timestamp(val):
@@ -348,17 +352,133 @@ def count_turns(events):
     return sum(1 for e in events if e.get("is_response") or not e["is_user"])
 
 
+def _init_history_db(conn: sqlite3.Connection):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS daily_metrics (
+            date TEXT PRIMARY KEY,
+            turns INTEGER NOT NULL DEFAULT 0,
+            inp INTEGER NOT NULL DEFAULT 0,
+            out INTEGER NOT NULL DEFAULT 0,
+            cache INTEGER NOT NULL DEFAULT 0,
+            models_json TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+
+
+def _sync_daily_ledger(day_buckets: dict, now: datetime):
+    cutoff_365 = (now - timedelta(days=RETENTION_DAYS - 1)).strftime("%Y-%m-%d")
+    updated_str = now.strftime("%Y-%m-%d %H:%M:%S")
+
+    with _db_lock:
+        HISTORY_DB.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(HISTORY_DB)
+        try:
+            _init_history_db(conn)
+            for date_str, b in day_buckets.items():
+                turns = count_turns(b["events"])
+                inp = b["inp"]
+                out = b["out"]
+                cache = b["cache"]
+                if turns == 0 and inp == 0 and out == 0 and cache == 0:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO daily_metrics (date, turns, inp, out, cache, models_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(date) DO UPDATE SET
+                        turns = excluded.turns,
+                        inp = excluded.inp,
+                        out = excluded.out,
+                        cache = excluded.cache,
+                        models_json = excluded.models_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (date_str, turns, inp, out, cache, json.dumps(b["models"]), updated_str),
+                )
+            conn.execute("DELETE FROM daily_metrics WHERE date < ?", (cutoff_365,))
+            conn.commit()
+            rows = conn.execute(
+                "SELECT date, turns, inp, out, cache FROM daily_metrics WHERE date >= ? ORDER BY date ASC",
+                (cutoff_365,),
+            ).fetchall()
+        finally:
+            conn.close()
+
+    by_date = {
+        r[0]: {
+            "date": r[0],
+            "turns": int(r[1] or 0),
+            "inp": int(r[2] or 0),
+            "out": int(r[3] or 0),
+            "cache": int(r[4] or 0),
+            "tokens": int(r[2] or 0) + int(r[3] or 0),
+        }
+        for r in rows
+    }
+
+    daily_365d = []
+    for i in range(RETENTION_DAYS - 1, -1, -1):
+        d = (now - timedelta(days=i)).strftime("%Y-%m-%d")
+        daily_365d.append(
+            by_date.get(
+                d,
+                {"date": d, "turns": 0, "inp": 0, "out": 0, "cache": 0, "tokens": 0},
+            )
+        )
+
+    ym_list = []
+    y, m = now.year, now.month
+    for _ in range(12):
+        ym_list.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            m = 12
+            y -= 1
+    ym_list.reverse()
+
+    monthly_map = {
+        ym: {
+            "month": ym,
+            "turns": 0,
+            "tokens": 0,
+            "inp": 0,
+            "out": 0,
+            "cache": 0,
+            "active_days": 0,
+        }
+        for ym in ym_list
+    }
+    for row in by_date.values():
+        ym = row["date"][:7]
+        if ym in monthly_map:
+            entry = monthly_map[ym]
+            entry["turns"] += row["turns"]
+            entry["tokens"] += row["tokens"]
+            entry["inp"] += row["inp"]
+            entry["out"] += row["out"]
+            entry["cache"] += row["cache"]
+            if row["turns"] > 0 or row["tokens"] > 0:
+                entry["active_days"] += 1
+
+    monthly_12m = [monthly_map[ym] for ym in ym_list]
+    return daily_365d, monthly_12m
+
+
 def collect_metrics():
     now = datetime.now().astimezone()
     window_start = now - timedelta(hours=WINDOW_HOURS)
     today_str = now.strftime("%Y-%m-%d")
-    seven_days_ago = now - timedelta(days=7)
+    lookback_start = now - timedelta(days=SCAN_LOOKBACK_DAYS)
+    lookback_start_str = lookback_start.strftime("%Y-%m-%d")
 
     all_events = []
     if GEMINI_DIR.exists():
         for p in GEMINI_DIR.rglob("*.jsonl"):
             try:
-                if datetime.fromtimestamp(p.stat().st_mtime).astimezone() >= seven_days_ago:
+                if datetime.fromtimestamp(p.stat().st_mtime).astimezone() >= lookback_start:
                     all_events.extend(scan_jsonl_file(p))
             except OSError:
                 continue
@@ -425,22 +545,28 @@ def collect_metrics():
         model_buckets.values(), key=lambda x: (x["tokens"], x["turns"]), reverse=True
     )
 
-    daily = {}
-    for i in range(6, -1, -1):
-        d = (now - timedelta(days=i)).strftime("%Y-%m-%d")
-        daily[d] = {"date": d, "events": [], "tokens": 0}
+    day_buckets = {}
     for e in all_events:
         d = e["ts"].strftime("%Y-%m-%d")
-        if d in daily:
-            daily[d]["events"].append(e)
-            daily[d]["tokens"] += e["inp"] + e["out"]
+        if d < lookback_start_str:
+            continue
+        b = day_buckets.setdefault(
+            d, {"events": [], "inp": 0, "out": 0, "cache": 0, "models": {}}
+        )
+        b["events"].append(e)
+        b["inp"] += e["inp"]
+        b["out"] += e["out"]
+        b["cache"] += e["cache"]
+        m = e.get("model")
+        if m:
+            mb = b["models"].setdefault(m, {"turns": 0, "tokens": 0})
+            mb["turns"] += 1
+            mb["tokens"] += e["inp"] + e["out"]
+
+    daily_365d, monthly_12m = _sync_daily_ledger(day_buckets, now)
     daily_7d = [
-        {
-            "date": item["date"],
-            "turns": count_turns(item["events"]),
-            "tokens": item["tokens"],
-        }
-        for item in daily.values()
+        {"date": item["date"], "turns": item["turns"], "tokens": item["tokens"]}
+        for item in daily_365d[-7:]
     ]
 
     cli_on, ide_on = check_running_processes()
@@ -462,6 +588,8 @@ def collect_metrics():
         "first_active_today": first_active_today,
         "models_today": models_today,
         "daily_7d": daily_7d,
+        "daily_365d": daily_365d,
+        "monthly_12m": monthly_12m,
         "cli_running": cli_on,
         "ide_running": ide_on,
         "sessions": read_recent_sessions(),
