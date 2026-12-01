@@ -13,10 +13,13 @@ Repository: [https://github.com/MonowarHusain/agy-monitor](https://github.com/Mo
 ## Key Features
 
 - **Native macOS Menu Bar Ticker & Dropdown:** Displays live rolling-window status (`◈ <turns>t · <countdown>`, or `◈ Ready` when idle) in the macOS menu bar with a native dropdown menu showing window turns, exact reset time, daily prompt/token totals, `CLI` / `IDE` process status, and one-click dashboard launch.
-- **Local Dark-Mode Web Telemetry Dashboard:** Runs at [`http://127.0.0.1:4599`](http://127.0.0.1:4599) with a clean monospace dark UI that auto-refreshes every **15 seconds** (matching the menu bar's 15-second timer).
-- **Rolling 5-Hour Window Tracker:** Calculates active turns within the trailing 5-hour window and computes the exact reset countdown (`Xh YYm`) and local clock time (`HH:MM AM/PM`) based on the oldest turn in the current window.
-- **Daily Prompt & Token Breakdown:** Tracks today's prompt count, total input + output tokens, cached token count, and Prompt Cache Hit percentage.
-- **7-Day Activity, Live Process Badges & Session Summaries:** Renders a 7-day daily prompt bar chart, live `agy` CLI (`ACTIVE`/`IDLE`) and Antigravity IDE (`ACTIVE`/`IDLE`) process status badges, and recent local session summaries indexed from `~/.gemini`.
+- **High-Contrast Telemetry Dashboard (`127.0.0.1:4599`):** Utilitarian dark-mode UI (`◈ ANTIGRAVITY // TELEMETRY`) with live `CLI` / `IDE` status pills, a manual **Refresh** button, last-synced timestamp, and 15-second auto-refresh.
+- **5-Hour Rolling Quota Window Hero:** Displays active window turns, average tokens per turn, a horizontal elapsed-vs-remaining progress bar, exact reset countdown + local clock time, and a plain-English explanation of rolling 5-hour quota recovery.
+- **Today's Usage 3-Column KPI Grid:**
+  - **Today's Prompts** with first-active timestamp and active model count.
+  - **Today's Tokens** formatted compactly (`1.64M`, `449K`, with exact figures in subtitles/tooltips) plus a two-tone **Input % vs. Output %** split bar.
+  - **Prompt Cache & Models** displaying cache hit rate (`N/A` when cache counters are absent in local logs) alongside per-model turn and token breakdowns for today.
+- **Interactive 7-Day Activity & Recent Sessions:** Features a working **[Turns | Tokens]** toggle with compact bar labels and a **Recent Sessions** table (`Session`, `Source`, `Turns`, `Tokens`, `Last Active`) indexed from `~/.gemini`.
 
 ---
 
@@ -27,9 +30,11 @@ Repository: [https://github.com/MonowarHusain/agy-monitor](https://github.com/Mo
 1. **Incremental JSONL Log Scanning (`~/.gemini/**/*.jsonl`)**
    - Recursively inspects `.jsonl` files under `~/.gemini/` modified within the last 7 days.
    - Uses an in-memory `(st_mtime, st_size)` stat cache (`_stat_cache` / `_parsed_cache`) so unchanged files are never re-parsed on subsequent 15-second ticks.
-   - Normalizes timestamps (`timestamp`, `created_at`, `createTime`, `time`, or file `mtime` fallback), user turn roles (`user`, `human`, `prompt`, `user_message`), and token metadata (`usageMetadata` / `usage` fields).
-2. **Read-Only SQLite Session Inspection (`~/.gemini/**/*.db`)**
-   - Opens local SQLite databases strictly in read-only URI mode (`file:<db_path>?mode=ro`, `uri=True`) to extract recent session summaries and timestamps safely without acquiring write locks or altering IDE/CLI state.
+   - Unifies turn counting (`user_turns if user_turns > 0 else response_turns`) across the 5-hour window, daily totals, and all 7-day chart buckets.
+   - Normalizes timestamps (`timestamp`, `created_at`, `createTime`, `time`, or file `mtime` fallback), user turn roles (`user`, `human`, `prompt`, `user_message`, `user_input`), `model` identifiers, and extended cache token fields (`cachedContentTokenCount`, `cacheReadInputTokens`, `cachedInputTokens`, `cache_read_input_tokens`, `cached_tokens`, `cache_read_tokens`).
+2. **Local Brain Session Indexing & Read-Only SQLite Inspection**
+   - Scans session directories under `~/.gemini/antigravity/brain/`, `~/.gemini/antigravity-ide/brain/`, and `~/.gemini/antigravity-cli/brain/` (plus standalone `.jsonl` folders and read-only `?mode=ro` `.db` files).
+   - Extracts clean session titles from `task.md` headings, metadata JSON, `USER_INPUT` prompts, or folder names, along with `CLI`/`IDE` source, turn count, token total, and relative last-active timestamps (`5m ago`, `2h ago`).
 3. **Live Process Detection (`ps -axo comm`)**
    - Inspects running macOS command names via `ps -axo comm` to report whether `agy` CLI (`agy` / `.../agy`) and Antigravity IDE (`antigravity`) are currently running.
 4. **Dual-Loop Runtime (`ThreadingHTTPServer` + `rumps`)**
@@ -42,10 +47,10 @@ Repository: [https://github.com/MonowarHusain/agy-monitor](https://github.com/Mo
 
 | Metric | Source & Calculation | What It Represents |
 | :--- | :--- | :--- |
-| **5h Rolling Window** | Count of user turns (or fallback events) inside `[now - 5h, now]` from `~/.gemini/**/*.jsonl`; reset is `oldest_event_in_window + 5h`. | Current activity load inside a rolling 5-hour window, plus the remaining countdown and local clock time until the oldest turn expires from the window. Shows `Ready (Full)` when no turns fall within the last 5 hours. |
-| **Today's Prompts** | Count of turns whose local date matches today (`YYYY-MM-DD`). | Total number of prompt turns recorded in local `~/.gemini/` JSONL transcripts since local midnight. |
-| **Input vs. Output Tokens** | Sum of `promptTokenCount` / `input_tokens` / `prompt_tokens` (`today_inp`) and `candidatesTokenCount` / `output_tokens` / `completion_tokens` (`today_out`) for today. | Volume of context sent into Antigravity models (**Input**) versus tokens generated back (**Output**). The main KPI card sums both (`today_inp + today_out`) with the breakdown underneath. |
-| **Prompt Cache Hit %** | `round((today_cache / today_inp) * 100, 1)` where `today_cache` sums `cachedContentTokenCount` / `cache_read_input_tokens` / `cached_tokens` (or `0.0%` if `today_inp == 0`). | Percentage of today's input tokens served from prompt cache rather than re-processed from scratch. |
+| **5h Rolling Window** | Unified turn count (`user_turns if user_turns > 0 else response_turns`) inside `[now - 5h, now]` from `~/.gemini/**/*.jsonl`; reset is `oldest_event_in_window + 5h`. | Current activity load inside a rolling 5-hour window, elapsed vs. remaining progress, average tokens per turn, and exact local recovery time. Shows `Ready (Full)` when no turns fall within the last 5 hours. |
+| **Today's Prompts** | Unified turn count whose local date matches today (`YYYY-MM-DD`), plus `first_active_today`. | Total prompt turns recorded since local midnight alongside the time of your first logged turn today. |
+| **Input vs. Output Tokens** | Sum of `promptTokenCount` / `input_tokens` / `prompt_tokens` (`today_inp`) and `candidatesTokenCount` / `output_tokens` / `completion_tokens` (`today_out`) for today. | Volume of context sent into Antigravity models (**Input**) versus tokens generated back (**Output**), visualized with compact totals and a two-tone percentage split bar. |
+| **Prompt Cache Hit % & Models** | Cache ratio computed from `cachedContentTokenCount`, `cacheReadInputTokens`, `cachedInputTokens`, `cache_read_input_tokens`, `cached_tokens`, or `cache_read_tokens`; shows `N/A` if cache counters are absent. | Percentage of input context served from prompt cache rather than re-processed, paired with a per-model turn and token summary (`models_today`). |
 
 ---
 
@@ -153,30 +158,49 @@ The embedded `ThreadingHTTPServer` listens exclusively on `127.0.0.1:4599`.
 
 ```json
 {
-  "updated_at": "2026-12-01 21:15:00",
-  "window_turns": 14,
-  "reset_countdown": "3h 42m",
-  "reset_clock": "12:57 AM",
-  "today_turns": 28,
-  "today_inp": 412500,
-  "today_out": 39800,
-  "today_cache": 288750,
-  "cache_ratio": 70.0,
+  "updated_at": "2026-12-01 21:35:00",
+  "window_turns": 20,
+  "window_tokens": 2209300,
+  "window_avg_tokens": 110465,
+  "window_elapsed_pct": 45.6,
+  "window_elapsed_str": "2h 16m",
+  "reset_countdown": "2h 43m",
+  "reset_clock": "12:17 AM",
+  "today_turns": 20,
+  "today_inp": 1541433,
+  "today_out": 521581,
+  "today_cache": 14486173,
+  "cache_ratio": 90.4,
+  "cache_available": true,
+  "first_active_today": "7:17 PM",
+  "models_today": [
+    {
+      "model": "gemini-4-hydrogen-high",
+      "turns": 337,
+      "inp": 1541433,
+      "out": 521581,
+      "cache": 14486173,
+      "tokens": 2063014
+    }
+  ],
   "daily_7d": [
-    { "date": "2026-11-25", "turns": 12, "tokens": 185400 },
-    { "date": "2026-11-26", "turns": 19, "tokens": 294100 },
-    { "date": "2026-11-27", "turns": 8, "tokens": 112300 },
-    { "date": "2026-11-28", "turns": 24, "tokens": 376900 },
-    { "date": "2026-11-29", "turns": 15, "tokens": 210450 },
-    { "date": "2026-11-30", "turns": 31, "tokens": 498200 },
-    { "date": "2026-12-01", "turns": 28, "tokens": 452300 }
+    { "date": "2026-11-25", "turns": 0, "tokens": 0 },
+    { "date": "2026-11-26", "turns": 102, "tokens": 16271706 },
+    { "date": "2026-11-27", "turns": 12, "tokens": 3322654 },
+    { "date": "2026-11-28", "turns": 24, "tokens": 2332326 },
+    { "date": "2026-11-29", "turns": 36, "tokens": 7525474 },
+    { "date": "2026-11-30", "turns": 0, "tokens": 0 },
+    { "date": "2026-12-01", "turns": 20, "tokens": 2063014 }
   ],
   "cli_running": true,
   "ide_running": true,
   "sessions": [
     {
       "title": "Refactor API client retry logic",
-      "updated": "2026-12-01 21:10:12"
+      "source": "IDE",
+      "turns": 2,
+      "tokens": 170445,
+      "updated": "just now"
     }
   ]
 }
