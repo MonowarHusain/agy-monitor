@@ -87,11 +87,13 @@ def scan_jsonl_file(path: Path):
                 )
                 role = str(data.get("role") or data.get("type") or data.get("author") or "").lower()
                 inp, out, cache = extract_tokens(data)
-                is_turn = role in ("user", "human", "prompt", "user_message") or (inp > 0 or out > 0)
-                if is_turn:
+                is_user = role in ("user", "human", "prompt", "user_message", "user_input")
+                is_response = (inp > 0 or out > 0) or role in ("model", "assistant", "planner_response", "response")
+                if is_user or is_response:
                     events.append({
                         "ts": ts,
-                        "is_user": role in ("user", "human", "prompt", "user_message") or (inp == 0 and out == 0),
+                        "is_user": is_user,
+                        "is_response": is_response,
                         "inp": inp,
                         "out": out,
                         "cache": cache,
@@ -146,6 +148,13 @@ def check_running_processes():
         return False, False
 
 
+def count_turns(events):
+    user_turns = sum(1 for e in events if e["is_user"])
+    if user_turns > 0:
+        return user_turns
+    return sum(1 for e in events if e.get("is_response") or not e["is_user"])
+
+
 def collect_metrics():
     now = datetime.now().astimezone()
     window_start = now - timedelta(hours=WINDOW_HOURS)
@@ -162,7 +171,7 @@ def collect_metrics():
                 continue
 
     window_events = [e for e in all_events if e["ts"] >= window_start]
-    window_turns = sum(1 for e in window_events if e["is_user"]) or len(window_events)
+    window_turns = count_turns(window_events)
 
     if window_events:
         oldest = min(e["ts"] for e in window_events)
@@ -177,7 +186,7 @@ def collect_metrics():
         reset_clock = "—"
 
     today_events = [e for e in all_events if e["ts"].strftime("%Y-%m-%d") == today_str]
-    today_turns = sum(1 for e in today_events if e["is_user"]) or len(today_events)
+    today_turns = count_turns(today_events)
     today_inp = sum(e["inp"] for e in today_events)
     today_out = sum(e["out"] for e in today_events)
     today_cache = sum(e["cache"] for e in today_events)
@@ -186,12 +195,20 @@ def collect_metrics():
     daily = {}
     for i in range(6, -1, -1):
         d = (now - timedelta(days=i)).strftime("%Y-%m-%d")
-        daily[d] = {"date": d, "turns": 0, "tokens": 0}
+        daily[d] = {"date": d, "events": [], "tokens": 0}
     for e in all_events:
         d = e["ts"].strftime("%Y-%m-%d")
         if d in daily:
-            daily[d]["turns"] += 1 if e["is_user"] else 0
+            daily[d]["events"].append(e)
             daily[d]["tokens"] += e["inp"] + e["out"]
+    daily_7d = [
+        {
+            "date": item["date"],
+            "turns": count_turns(item["events"]),
+            "tokens": item["tokens"],
+        }
+        for item in daily.values()
+    ]
 
     cli_on, ide_on = check_running_processes()
     return {
@@ -204,7 +221,7 @@ def collect_metrics():
         "today_out": today_out,
         "today_cache": today_cache,
         "cache_ratio": cache_ratio,
-        "daily_7d": list(daily.values()),
+        "daily_7d": daily_7d,
         "cli_running": cli_on,
         "ide_running": ide_on,
         "sessions": read_recent_sessions(),
