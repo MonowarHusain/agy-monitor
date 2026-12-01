@@ -6,7 +6,7 @@
 
 **`agy-monitor`** is a purpose-built, local-first macOS menu bar indicator and web telemetry dashboard for **Google Antigravity CLI (`agy`)** and **Antigravity IDE**. It tracks rolling 5-hour usage windows, prompt turns, token consumption, prompt cache hit rates, up to 1 year (365 days) of historical activity trends, live process status, and recent local sessions directly from `~/.gemini/`.
 
-Repository: [https://github.com/MonowarHusain/agy-monitor](https://github.com/MonowarHusain/agy-monitor)
+**Live Showcase:** [https://monowarhusain.github.io/agy-monitor/](https://monowarhusain.github.io/agy-monitor/) · **Repository:** [https://github.com/MonowarHusain/agy-monitor](https://github.com/MonowarHusain/agy-monitor)
 
 ---
 
