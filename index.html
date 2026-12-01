@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>agy-monitor — Local macOS Telemetry for Google Antigravity CLI &amp; IDE</title>
+  <meta name="description" content="Local-first macOS menu bar indicator and web telemetry dashboard for Google Antigravity CLI (agy) and Antigravity IDE. Tracks 5-hour rolling windows, tokens, cache hit rate, and 365-day SQLite rollups." />
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --card: #11161d;
+      --card-2: #161d26;
+      --border: #1e293b;
+      --border-hi: #334155;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --emerald: #22c55e;
+      --sky: #38bdf8;
+      --amber: #f59e0b;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 13px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* Sticky Top Bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: #0b0f14ee;
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 56px;
+      flex-wrap: wrap;
+      padding: 8px 0;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.06em;
+    }
+    .brand-mark { color: var(--emerald); }
+    .version-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      background: var(--card);
+      padding: 2px 8px;
+      border-radius: 4px;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .nav-links a {
+      font-size: 12px;
+      color: var(--muted);
+      padding: 5px 10px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+    }
+    .nav-links a:hover {
+      color: var(--text);
+      border-color: var(--border);
+      background: var(--card);
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { border-color: var(--border-hi); background: var(--card-2); }
+    .btn-primary {
+      background: var(--emerald);
+      border-color: var(--emerald);
+      color: #05130a;
+    }
+    .btn-primary:hover { background: #16a34a; border-color: #16a34a; }
+    .btn-sky {
+      border-color: var(--sky);
+      color: var(--sky);
+      background: var(--card);
+    }
+    .btn-sky:hover { background: #0f2433; }
+
+    /* Hero Section */
+    .hero-section {
+      padding: 48px 0 36px;
+      border-bottom: 1px solid var(--border);
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--emerald);
+      margin-bottom: 12px;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      display: inline-block;
+    }
+    .hero-title {
+      margin: 0 0 14px;
+      font-size: clamp(24px, 3.6vw, 36px);
+      line-height: 1.2;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .hero-sub {
+      margin: 0 0 22px;
+      max-width: 760px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .spec-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 24px;
+    }
+    .spec-pill {
+      font-size: 11px;
+      color: var(--text);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 4px 10px;
+    }
+    .spec-pill span { color: var(--sky); }
+    .hero-ctas {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    /* Section chrome */
+    section.block {
+      padding: 44px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .sec-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .sec-kicker {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--sky);
+      margin-bottom: 4px;
+    }
+    .sec-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .sec-desc {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    /* Simulator Sandbox */
+    .sandbox-shell {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .macos-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 14px;
+      background: #0e141b;
+      border-bottom: 1px solid var(--border);
+      position: relative;
+      flex-wrap: wrap;
+    }
+    .macos-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .macos-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .menubar-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border: 1px solid var(--emerald);
+      background: #0d1d14;
+      color: var(--text);
+      border-radius: 4px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .menubar-pill:hover { background: #12291c; }
+    .menubar-pill .mark { color: var(--emerald); }
+
+    .dropdown-menu {
+      position: absolute;
+      top: 44px;
+      right: 14px;
+      width: 290px;
+      background: #141b24;
+      border: 1px solid var(--border-hi);
+      border-radius: 6px;
+      padding: 6px 0;
+      z-index: 25;
+      display: none;
+    }
+    .dropdown-menu.open { display: block; }
+    .dd-item {
+      padding: 6px 14px;
+      font-size: 12px;
+      color: var(--text);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .dd-item.muted { color: var(--muted); }
+    .dd-sep { height: 1px; background: var(--border); margin: 5px 0; }
+    .dd-action {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: 0;
+      color: var(--sky);
+      font-family: inherit;
+      font-size: 12px;
+      padding: 6px 14px;
+      cursor: pointer;
+    }
+    .dd-action:hover { background: var(--card-2); }
+
+    .sandbox-body { padding: 18px; }
+    .sim-dash-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .sim-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      border-radius: 4px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .pill.on { border-color: var(--emerald); color: var(--text); }
+
+    .sim-hero-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .sim-hero-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .lbl {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .sim-hero-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .metric-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 10px 12px;
+    }
+    .val { font-size: 20px; font-weight: 700; margin-top: 2px; }
+    .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .prog-track {
+      width: 100%;
+      height: 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+      margin-bottom: 6px;
+    }
+    .prog-fill {
+      height: 100%;
+      background: var(--emerald);
+      transition: width 0.2s ease;
+    }
+    .prog-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .kpi-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px;
+    }
+    .split-bar {
+      display: flex;
+      width: 100%;
+      height: 8px;
+      border-radius: 4px;
+      overflow: hidden;
+      background: var(--card);
+      border: 1px solid var(--border);
+      margin-top: 8px;
+    }
+    .split-in { background: var(--sky); height: 100%; }
+    .split-out { background: var(--emerald); height: 100%; }
+    .split-legend {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .model-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 8px;
+      margin-top: 8px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      font-size: 11px;
+    }
+
+    .sim-chart-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px;
+    }
+    .chart-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .seg-group { display: flex; flex-wrap: wrap; gap: 8px; }
+    .seg {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+      background: var(--card);
+    }
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 4px 10px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .seg button + button { border-left: 1px solid var(--border); }
+    .seg button.active {
+      background: var(--border);
+      color: var(--text);
+      font-weight: 700;
+    }
+    .yr-summary {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+      padding: 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+    }
+    .yr-val { font-size: 14px; font-weight: 700; margin-top: 2px; }
+    .bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      height: 132px;
+      padding-top: 12px;
+    }
+    .bars.compact { gap: 4px; }
+    .bar-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+    .bar {
+      width: 100%;
+      max-width: 44px;
+      background: var(--emerald);
+      border-radius: 2px 2px 0 0;
+      min-height: 4px;
+    }
+    .bars.compact .bar { max-width: none; }
+    .bar.tokens { background: var(--sky); }
+    .bar-tick {
+      font-size: 10px;
+      color: var(--muted);
+      height: 14px;
+      line-height: 14px;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 820px) {
+      .sim-hero-metrics, .kpi-grid { grid-template-columns: 1fr; }
+      .yr-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">◈</span>
+        <span>AGY-MONITOR</span>
+        <span class="version-badge">v1.1 · MIT</span>
+      </div>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#simulator">Simulator</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#install">Install</a>
+        <a href="#api">API</a>
+        <a class="btn" href="https://github.com/MonowarHusain/agy-monitor" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero-section">
+      <div class="eyebrow"><span class="dot"></span> macOS Menu Bar + Local Telemetry Dashboard</div>
+      <h1 class="hero-title">Local usage telemetry for Google Antigravity CLI &amp; IDE.</h1>
+      <p class="hero-sub">
+        Track your rolling 5-hour quota window, prompt turns, input/output token split, prompt cache hit rate,
+        and up to 1 year (365 days) of persistent daily rollups—strictly on <code style="color:var(--sky)">127.0.0.1</code> with zero cloud calls.
+      </p>
+      <div class="spec-pills">
+        <span class="spec-pill"><span>bind:</span> 127.0.0.1:4599</span>
+        <span class="spec-pill"><span>source:</span> Read-Only ~/.gemini</span>
+        <span class="spec-pill"><span>store:</span> 365-Day SQLite Ledger</span>
+        <span class="spec-pill"><span>network:</span> Zero Cloud</span>
+      </div>
+      <div class="hero-ctas">
+        <a class="btn btn-primary" href="#simulator">Try Interactive Simulator</a>
+        <a class="btn" href="#install">Install on macOS</a>
+        <a class="btn" href="https://github.com/MonowarHusain/agy-monitor" target="_blank" rel="noopener">View Source on GitHub</a>
+      </div>
+    </section>
+
+    <section class="block" id="simulator">
+      <div class="sec-header">
+        <div>
+          <div class="sec-kicker">Interactive Sandbox</div>
+          <h2 class="sec-title">Live Telemetry Simulator</h2>
+          <p class="sec-desc">Click the macOS menu bar pill to open the native dropdown, simulate new prompts, and switch activity ranges.</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" id="btn-sim-prompt">+ Simulate Prompt</button>
+          <button type="button" class="btn" id="btn-sim-reset">Reset</button>
+        </div>
+      </div>
+
+      <div class="sandbox-shell">
+        <div class="macos-bar">
+          <div class="macos-left">
+            <span> macOS Menu Bar Preview</span>
+            <span style="color:#475569">|</span>
+            <span>Click the pill on the right →</span>
+          </div>
+          <div class="macos-right">
+            <button type="button" class="menubar-pill" id="sim-menubar-btn" aria-expanded="false">
+              <span class="mark">◈</span>
+              <span id="sim-menubar-text">20t · 2h 39m</span>
+            </button>
+          </div>
+          <div class="dropdown-menu" id="sim-dropdown" role="menu">
+            <div class="dd-item"><span>5h Rolling Window:</span><strong id="dd-win-turns">20 turns</strong></div>
+            <div class="dd-item muted"><span>Next Window Reset:</span><span id="dd-reset">2h 39m (12:17 AM)</span></div>
+            <div class="dd-sep"></div>
+            <div class="dd-item"><span>Today's Prompts:</span><span id="dd-today-turns">20</span></div>
+            <div class="dd-item"><span>Today's Tokens:</span><span id="dd-today-tokens">3,290,566 (90.4% cached)</span></div>
+            <div class="dd-item muted"><span>Processes:</span><span>CLI: ON | IDE: ON</span></div>
+            <div class="dd-sep"></div>
+            <button type="button" class="dd-action" onclick="document.getElementById('sim-dropdown').classList.remove('open')">Open Telemetry Dashboard (127.0.0.1:4599)</button>
+            <button type="button" class="dd-action" id="dd-sim-refresh">Refresh Now</button>
+          </div>
+        </div>
+
+        <div class="sandbox-body">
+          <div class="sim-dash-header">
+            <strong style="letter-spacing:0.06em;">◈ ANTIGRAVITY // TELEMETRY</strong>
+            <div class="sim-badges">
+              <span class="pill on"><span class="dot"></span>CLI: ACTIVE</span>
+              <span class="pill on"><span class="dot"></span>IDE: ACTIVE</span>
+              <span class="pill" id="sim-sync-pill">SYNC: 22:25:00</span>
+            </div>
+          </div>
+
+          <div class="sim-hero-card">
+            <div class="sim-hero-top">
+              <span class="lbl">5-Hour Rolling Quota Window</span>
+              <span class="pill on">ACTIVE WINDOW</span>
+            </div>
+            <div class="sim-hero-metrics">
+              <div class="metric-box">
+                <div class="lbl">Window Turns</div>
+                <div class="val" id="sim-win-turns">20</div>
+                <div class="sub">Prompts in trailing 5h</div>
+              </div>
+              <div class="metric-box">
+                <div class="lbl">Avg Tokens / Turn</div>
+                <div class="val" id="sim-avg-tok">110,465</div>
+                <div class="sub" id="sim-win-tok">2,209,300 window tokens</div>
+              </div>
+              <div class="metric-box">
+                <div class="lbl">Next Quota Recovery</div>
+                <div class="val" id="sim-reset-cd">2h 39m</div>
+                <div class="sub" id="sim-reset-clk">Clock: 12:17 AM</div>
+              </div>
+            </div>
+            <div class="prog-track">
+              <div class="prog-fill" id="sim-prog-fill" style="width:47%"></div>
+            </div>
+            <div class="prog-meta">
+              <span id="sim-elapsed-lbl">Elapsed: 2h 21m (47.0%)</span>
+              <span id="sim-rem-lbl">Remaining: 2h 39m</span>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="lbl">Today's Prompts</div>
+              <div class="val" id="sim-today-turns">20</div>
+              <div class="sub">First active: 7:17 PM</div>
+              <div class="sub">Active models today: 1</div>
+            </div>
+            <div class="kpi-card">
+              <div class="lbl">Today's Tokens</div>
+              <div class="val" id="sim-today-tok">3.29M</div>
+              <div class="sub" id="sim-today-tok-sub">In: 2.65M · Out: 645K</div>
+              <div class="split-bar">
+                <div class="split-in" id="sim-split-in" style="width:80.4%"></div>
+                <div class="split-out" id="sim-split-out" style="width:19.6%"></div>
+              </div>
+              <div class="split-legend">
+                <span id="sim-in-pct">Input 80.4%</span>
+                <span id="sim-out-pct">Output 19.6%</span>
+              </div>
+            </div>
+            <div class="kpi-card">
+              <div class="lbl">Prompt Cache &amp; Models</div>
+              <div class="val" id="sim-cache-pct">90.4%</div>
+              <div class="sub" id="sim-cache-sub">22.6M cached tokens</div>
+              <div class="model-row">
+                <span>gemini-4-hydrogen-high</span>
+                <span style="color:var(--muted)" id="sim-model-meta">20t · 3.29M</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sim-chart-box">
+            <div class="chart-head">
+              <div class="lbl" id="sim-chart-title">7-Day Activity</div>
+              <div class="seg-group">
+                <div class="seg" role="group" aria-label="Simulator range">
+                  <button type="button" id="sim-r-7d" class="active">7D</button>
+                  <button type="button" id="sim-r-30d">30D</button>
+                  <button type="button" id="sim-r-1y">1Y</button>
+                </div>
+                <div class="seg" role="group" aria-label="Simulator metric">
+                  <button type="button" id="sim-m-turns" class="active">Turns</button>
+                  <button type="button" id="sim-m-tokens">Tokens</button>
+                </div>
+              </div>
+            </div>
+            <div id="sim-yr-summary" style="display:none"></div>
+            <div class="bars" id="sim-bars"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="screenshots"></section>
+    <section class="block" id="architecture"></section>
+    <section class="block" id="install"></section>
+    <section class="block" id="api"></section>
+  </main>
+
+  <script>
+    function fmtCompact(n) {
+      const v = Number(n || 0);
+      if (v >= 1_000_000) return (v / 1_000_000).toFixed(2).replace(/\.00$/, '') + 'M';
+      if (v >= 10_000) return Math.round(v / 1_000) + 'K';
+      if (v >= 1_000) return (v / 1_000).toFixed(1).replace(/\.0$/, '') + 'K';
+      return String(v);
+    }
+
+    const INITIAL_30D = [
+      { date: '2026-11-02', turns: 30, tokens: 3819651 },
+      { date: '2026-11-03', turns: 83, tokens: 23935595 },
+      { date: '2026-11-04', turns: 77, tokens: 15466939 },
+      { date: '2026-11-05', turns: 46, tokens: 11907789 },
+      { date: '2026-11-06', turns: 0, tokens: 0 },
+      { date: '2026-11-07', turns: 4, tokens: 2027104 },
+      { date: '2026-11-08', turns: 0, tokens: 0 },
+      { date: '2026-11-09', turns: 0, tokens: 0 },
+      { date: '2026-11-10', turns: 0, tokens: 0 },
+      { date: '2026-11-11', turns: 0, tokens: 0 },
+      { date: '2026-11-12', turns: 12, tokens: 505280 },
+      { date: '2026-11-13', turns: 8, tokens: 529520 },
+      { date: '2026-11-14', turns: 4, tokens: 157648 },
+      { date: '2026-11-15', turns: 42, tokens: 13535938 },
+      { date: '2026-11-16', turns: 62, tokens: 14333015 },
+      { date: '2026-11-17', turns: 56, tokens: 13967176 },
+      { date: '2026-11-18', turns: 19, tokens: 3510722 },
+      { date: '2026-11-19', turns: 76, tokens: 54835399 },
+      { date: '2026-11-20', turns: 32, tokens: 15470064 },
+      { date: '2026-11-21', turns: 59, tokens: 13493540 },
+      { date: '2026-11-22', turns: 161, tokens: 43132644 },
+      { date: '2026-11-23', turns: 0, tokens: 0 },
+      { date: '2026-11-24', turns: 0, tokens: 0 },
+      { date: '2026-11-25', turns: 0, tokens: 0 },
+      { date: '2026-11-26', turns: 102, tokens: 16271706 },
+      { date: '2026-11-27', turns: 12, tokens: 3322654 },
+      { date: '2026-11-28', turns: 24, tokens: 2332326 },
+      { date: '2026-11-29', turns: 36, tokens: 7525474 },
+      { date: '2026-11-30', turns: 0, tokens: 0 },
+      { date: '2026-12-01', turns: 20, tokens: 3290566 }
+    ];
+
+    const INITIAL_12M = [
+      { month: '2026-01', turns: 0, tokens: 0 },
+      { month: '2026-02', turns: 0, tokens: 0 },
+      { month: '2026-03', turns: 0, tokens: 0 },
+      { month: '2026-04', turns: 0, tokens: 0 },
+      { month: '2026-05', turns: 0, tokens: 0 },
+      { month: '2026-06', turns: 0, tokens: 0 },
+      { month: '2026-07', turns: 0, tokens: 0 },
+      { month: '2026-08', turns: 0, tokens: 0 },
+      { month: '2026-09', turns: 0, tokens: 0 },
+      { month: '2026-10', turns: 58, tokens: 15315316 },
+      { month: '2026-11', turns: 997, tokens: 274239652 },
+      { month: '2026-12', turns: 20, tokens: 3290566 }
+    ];
+
+    function makeFreshState() {
+      return {
+        windowTurns: 20,
+        windowTokens: 2209300,
+        elapsedMins: 141,
+        todayTurns: 20,
+        todayInp: 2645316,
+        todayOut: 645250,
+        todayCache: 22600829,
+        chartRange: '7d',
+        chartMode: 'turns',
+        days30: INITIAL_30D.map(d => ({ ...d })),
+        months12: INITIAL_12M.map(m => ({ ...m }))
+      };
+    }
+
+    let sim = makeFreshState();
+
+    function renderSim() {
+      const remMins = Math.max(0, 300 - sim.elapsedMins);
+      const remH = Math.floor(remMins / 60);
+      const remM = String(remMins % 60).padStart(2, '0');
+      const elH = Math.floor(sim.elapsedMins / 60);
+      const elM = String(sim.elapsedMins % 60).padStart(2, '0');
+      const pct = Math.min(100, Math.round((sim.elapsedMins / 300) * 1000) / 10);
+      const countdown = `${remH}h ${remM}m`;
+
+      const totalTok = sim.todayInp + sim.todayOut;
+      const avgTok = Math.round(sim.windowTokens / Math.max(1, sim.windowTurns));
+      const inPct = Math.round((sim.todayInp / totalTok) * 1000) / 10;
+      const outPct = Math.round((100 - inPct) * 10) / 10;
+      const cachePct = Math.round((sim.todayCache / (sim.todayInp + sim.todayCache)) * 1000) / 10;
+
+      document.getElementById('sim-menubar-text').textContent = `${sim.windowTurns}t · ${countdown}`;
+      document.getElementById('dd-win-turns').textContent = `${sim.windowTurns} turns`;
+      document.getElementById('dd-reset').textContent = `${countdown} (12:17 AM)`;
+      document.getElementById('dd-today-turns').textContent = String(sim.todayTurns);
+      document.getElementById('dd-today-tokens').textContent = `${totalTok.toLocaleString()} (${cachePct}% cached)`;
+
+      document.getElementById('sim-win-turns').textContent = String(sim.windowTurns);
+      document.getElementById('sim-avg-tok').textContent = avgTok.toLocaleString();
+      document.getElementById('sim-win-tok').textContent = `${sim.windowTokens.toLocaleString()} window tokens`;
+      document.getElementById('sim-reset-cd').textContent = countdown;
+      document.getElementById('sim-prog-fill').style.width = `${pct}%`;
+      document.getElementById('sim-elapsed-lbl').textContent = `Elapsed: ${elH}h ${elM}m (${pct}%)`;
+      document.getElementById('sim-rem-lbl').textContent = `Remaining: ${countdown}`;
+
+      document.getElementById('sim-today-turns').textContent = String(sim.todayTurns);
+      document.getElementById('sim-today-tok').textContent = fmtCompact(totalTok);
+      document.getElementById('sim-today-tok-sub').textContent = `In: ${fmtCompact(sim.todayInp)} · Out: ${fmtCompact(sim.todayOut)}`;
+      document.getElementById('sim-split-in').style.width = `${inPct}%`;
+      document.getElementById('sim-split-out').style.width = `${outPct}%`;
+      document.getElementById('sim-in-pct').textContent = `Input ${inPct}%`;
+      document.getElementById('sim-out-pct').textContent = `Output ${outPct}%`;
+      document.getElementById('sim-cache-pct').textContent = `${cachePct}%`;
+      document.getElementById('sim-cache-sub').textContent = `${fmtCompact(sim.todayCache)} cached tokens`;
+      document.getElementById('sim-model-meta').textContent = `${sim.todayTurns}t · ${fmtCompact(totalTok)}`;
+
+      const now = new Date();
+      document.getElementById('sim-sync-pill').textContent = `SYNC: ${now.toTimeString().slice(0, 8)}`;
+
+      renderSimChart();
+    }
+
+    function renderSimChart() {
+      const titleEl = document.getElementById('sim-chart-title');
+      const yrEl = document.getElementById('sim-yr-summary');
+      const barsEl = document.getElementById('sim-bars');
+      const key = sim.chartMode;
+      let rows = [];
+      let compact = false;
+
+      if (sim.chartRange === '1y') {
+        titleEl.textContent = '1-Year Activity (Monthly Rollup)';
+        rows = sim.months12;
+        const totTurns = sim.months12.reduce((a, b) => a + b.turns, 0);
+        const totTokens = sim.months12.reduce((a, b) => a + b.tokens, 0);
+        const activeDays = sim.days30.filter(d => d.turns > 0).length + 4;
+        yrEl.style.display = 'block';
+        yrEl.innerHTML = `
+          <div class="yr-summary">
+            <div><div class="lbl">Total Prompts (1Y)</div><div class="yr-val">${totTurns.toLocaleString()}</div></div>
+            <div><div class="lbl">Total Tokens (1Y)</div><div class="yr-val">${fmtCompact(totTokens)}</div></div>
+            <div><div class="lbl">Active Days</div><div class="yr-val">${activeDays} / 365</div></div>
+            <div><div class="lbl">Peak Day</div><div class="yr-val">2026-11-22 (161t)</div></div>
+          </div>`;
+      } else {
+        yrEl.style.display = 'none';
+        yrEl.innerHTML = '';
+        if (sim.chartRange === '30d') {
+          titleEl.textContent = '30-Day Activity';
+          rows = sim.days30;
+          compact = true;
+        } else {
+          titleEl.textContent = '7-Day Activity';
+          rows = sim.days30.slice(-7);
+        }
+      }
+
+      barsEl.classList.toggle('compact', compact);
+      const maxVal = Math.max(1, ...rows.map(r => r[key] || 0));
+      barsEl.innerHTML = rows.map((r, i) => {
+        const val = r[key] || 0;
+        const h = Math.max(4, Math.round((val / maxVal) * 86));
+        const raw = r.month || r.date;
+        const valLbl = key === 'tokens' ? fmtCompact(val) : String(val);
+        let top = valLbl;
+        let bot = sim.chartRange === '1y' ? raw : raw.slice(5);
+        if (compact) {
+          top = val === maxVal ? valLbl : '';
+          bot = (i === 0 || i === rows.length - 1 || i % 7 === 0) ? raw.slice(5) : '';
+        }
+        return `
+          <div class="bar-col" title="${raw}: ${r.turns} turns · ${r.tokens.toLocaleString()} tokens">
+            <div class="bar-tick">${top}</div>
+            <div class="bar ${key === 'tokens' ? 'tokens' : ''}" style="height:${h}px"></div>
+            <div class="bar-tick">${bot}</div>
+          </div>`;
+      }).join('');
+    }
+
+    document.getElementById('sim-menubar-btn').addEventListener('click', () => {
+      const dd = document.getElementById('sim-dropdown');
+      const open = dd.classList.toggle('open');
+      document.getElementById('sim-menubar-btn').setAttribute('aria-expanded', String(open));
+    });
+
+    document.getElementById('dd-sim-refresh').addEventListener('click', () => {
+      renderSim();
+      document.getElementById('sim-dropdown').classList.remove('open');
+    });
+
+    document.getElementById('btn-sim-prompt').addEventListener('click', () => {
+      const addInp = 88000;
+      const addOut = 21500;
+      const addCache = 610000;
+      sim.windowTurns += 1;
+      sim.windowTokens += addInp + addOut;
+      sim.elapsedMins = Math.min(295, sim.elapsedMins + 4);
+      sim.todayTurns += 1;
+      sim.todayInp += addInp;
+      sim.todayOut += addOut;
+      sim.todayCache += addCache;
+      const lastDay = sim.days30[sim.days30.length - 1];
+      lastDay.turns += 1;
+      lastDay.tokens += addInp + addOut;
+      const lastMon = sim.months12[sim.months12.length - 1];
+      lastMon.turns += 1;
+      lastMon.tokens += addInp + addOut;
+      renderSim();
+    });
+
+    document.getElementById('btn-sim-reset').addEventListener('click', () => {
+      sim = makeFreshState();
+      renderSim();
+    });
+
+    ['7d', '30d', '1y'].forEach(r => {
+      document.getElementById(`sim-r-${r}`).addEventListener('click', () => {
+        sim.chartRange = r;
+        ['7d', '30d', '1y'].forEach(x => document.getElementById(`sim-r-${x}`).classList.toggle('active', x === r));
+        renderSimChart();
+      });
+    });
+
+    ['turns', 'tokens'].forEach(m => {
+      document.getElementById(`sim-m-${m}`).addEventListener('click', () => {
+        sim.chartMode = m;
+        ['turns', 'tokens'].forEach(x => document.getElementById(`sim-m-${x}`).classList.toggle('active', x === m));
+        renderSimChart();
+      });
+    });
+
+    renderSim();
+  </script>
+</body>
+</html>
