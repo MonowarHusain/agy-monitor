@@ -646,6 +646,126 @@
       .arch-flow { grid-template-columns: 1fr; }
       .arch-arrow { transform: rotate(90deg); padding: 4px 0; }
     }
+
+    /* Setup Tabs & Code Blocks */
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .tab-btn {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 4px;
+      padding: 6px 12px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn:hover { color: var(--text); border-color: var(--border-hi); }
+    .tab-btn.active {
+      background: var(--card-2);
+      border-color: var(--emerald);
+      color: var(--text);
+    }
+    .code-shell {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .code-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      background: #0e141b;
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .copy-btn {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 4px;
+      padding: 3px 10px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--sky); color: var(--sky); }
+    .copy-btn.copied { border-color: var(--emerald); color: var(--emerald); }
+    pre.code-pre {
+      margin: 0;
+      padding: 16px;
+      overflow-x: auto;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--text);
+    }
+
+    /* API Grid */
+    .api-grid {
+      display: grid;
+      grid-template-columns: 0.9fr 1.1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    .endpoint-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .endpoint-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px;
+    }
+    .ep-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .ep-route { font-weight: 700; color: var(--sky); }
+    .ep-type { font-size: 11px; color: var(--muted); }
+
+    /* Footer */
+    footer.site-footer {
+      padding: 28px 0 36px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+    .footer-links a {
+      color: var(--text);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1px;
+    }
+    .footer-links a:hover { color: var(--sky); border-color: var(--sky); }
+
+    @media (max-width: 900px) {
+      .api-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
@@ -833,17 +953,17 @@
         <div class="shot-card" role="button" tabindex="0" data-src="assets/menubar-dropdown.png" data-caption="Native macOS Menu Bar Dropdown — 5h window, today's tokens, and CLI/IDE process status">
           <div class="shot-head"><span>menubar-dropdown.png</span><span style="color:var(--emerald)">Click to zoom</span></div>
           <div class="shot-frame"><img src="assets/menubar-dropdown.png" alt="agy-monitor macOS Menu Bar Dropdown" loading="lazy" /></div>
-          <div class="shot-cap">Native Cocoa `rumps` dropdown menu</div>
+          <div class="shot-cap">Native Cocoa <code>rumps</code> dropdown menu</div>
         </div>
         <div class="shot-card" role="button" tabindex="0" data-src="assets/dashboard-turns.jpg" data-caption="Local Telemetry Dashboard (Turns View) — 5h rolling quota bar, split bar, and 7-day prompt turns">
           <div class="shot-head"><span>dashboard-turns.jpg</span><span style="color:var(--sky)">Click to zoom</span></div>
           <div class="shot-frame"><img src="assets/dashboard-turns.jpg" alt="Telemetry Dashboard Turns View" loading="lazy" /></div>
-          <div class="shot-cap">7-Day Activity — Turns View (`127.0.0.1:4599`)</div>
+          <div class="shot-cap">7-Day Activity — Turns View (<code>127.0.0.1:4599</code>)</div>
         </div>
         <div class="shot-card" role="button" tabindex="0" data-src="assets/dashboard-tokens.jpg" data-caption="Local Telemetry Dashboard (Tokens View) — Input/Output token breakdown and session ledger">
           <div class="shot-head"><span>dashboard-tokens.jpg</span><span style="color:var(--sky)">Click to zoom</span></div>
           <div class="shot-frame"><img src="assets/dashboard-tokens.jpg" alt="Telemetry Dashboard Tokens View" loading="lazy" /></div>
-          <div class="shot-cap">7-Day Activity — Tokens View (`127.0.0.1:4599`)</div>
+          <div class="shot-cap">7-Day Activity — Tokens View (<code>127.0.0.1:4599</code>)</div>
         </div>
       </div>
     </section>
@@ -900,9 +1020,131 @@
         </div>
       </div>
     </div>
-    <section class="block" id="install"></section>
-    <section class="block" id="api"></section>
+    <section class="block" id="install">
+      <div class="sec-header">
+        <div>
+          <div class="sec-kicker">Setup</div>
+          <h2 class="sec-title">Quick Installation on macOS</h2>
+          <p class="sec-desc">Uses prebuilt macOS binary wheels for <code>pyobjc-framework-Cocoa</code> and <code>--no-deps</code> for <code>rumps</code> to avoid Xcode source compilation issues.</p>
+        </div>
+      </div>
+
+      <div class="tab-bar" role="tablist" aria-label="Installation steps">
+        <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="venv">1. Virtualenv Setup</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="bg">2. Background Run</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="launchd">3. Auto-Start LaunchAgent</button>
+      </div>
+
+      <div class="code-shell">
+        <div class="code-head">
+          <span id="install-filename">zsh — ~/.venv installation</span>
+          <button type="button" class="copy-btn" data-copy-target="install-code">Copy</button>
+        </div>
+        <pre class="code-pre" id="install-code"></pre>
+      </div>
+    </section>
+
+    <section class="block" id="api">
+      <div class="sec-header">
+        <div>
+          <div class="sec-kicker">Telemetry Schema</div>
+          <h2 class="sec-title">Local JSON API (<code>/api/stats</code>)</h2>
+          <p class="sec-desc">Embedded <code>ThreadingHTTPServer</code> strictly bound to <code>127.0.0.1:4599</code>. Poll or script against live local metrics.</p>
+        </div>
+      </div>
+
+      <div class="api-grid">
+        <div class="endpoint-list">
+          <div class="endpoint-card">
+            <div class="ep-top">
+              <span class="ep-route">GET /</span>
+              <span class="ep-type">text/html; charset=utf-8</span>
+            </div>
+            <div class="sub">Serves the single-page dark telemetry dashboard, polling <code>/api/stats</code> every 15 seconds.</div>
+          </div>
+          <div class="endpoint-card">
+            <div class="ep-top">
+              <span class="ep-route">GET /api/stats</span>
+              <span class="ep-type">application/json</span>
+            </div>
+            <div class="sub">Runs stat-cached JSONL scanning + SQLite ledger rollup and returns rolling window, today's breakdown, 365-day/12-month arrays, process state, and recent sessions.</div>
+          </div>
+          <div class="endpoint-card">
+            <div class="ep-top">
+              <span class="ep-route">100% Loopback Only</span>
+              <span class="ep-type" style="color:var(--emerald)">Zero External Calls</span>
+            </div>
+            <div class="sub">Reads <code>~/.gemini/</code> read-only (<code>?mode=ro</code> for SQLite) and persists rollups locally in <code>~/.agy-monitor/history.db</code>.</div>
+          </div>
+        </div>
+
+        <div class="code-shell">
+          <div class="code-head">
+            <span>GET http://127.0.0.1:4599/api/stats</span>
+            <button type="button" class="copy-btn" data-copy-target="api-code">Copy</button>
+          </div>
+          <pre class="code-pre" id="api-code">{
+  "updated_at": "2026-12-01 22:25:00",
+  "window_turns": 20,
+  "window_tokens": 2209300,
+  "window_avg_tokens": 110465,
+  "window_elapsed_pct": 47.0,
+  "window_elapsed_str": "2h 21m",
+  "reset_countdown": "2h 39m",
+  "reset_clock": "12:17 AM",
+  "today_turns": 20,
+  "today_inp": 2645316,
+  "today_out": 645250,
+  "today_cache": 22600829,
+  "cache_ratio": 90.4,
+  "cache_available": true,
+  "first_active_today": "7:17 PM",
+  "models_today": [
+    { "model": "gemini-4-hydrogen-high", "turns": 337, "tokens": 2063014 }
+  ],
+  "daily_7d": [ ... ],
+  "daily_365d": [ ... ],
+  "monthly_12m": [ ... ],
+  "cli_running": true,
+  "ide_running": true,
+  "sessions": [
+    {
+      "title": "Public URL Shortening Implementation",
+      "source": "IDE",
+      "turns": 2,
+      "tokens": 170445,
+      "updated": "just now"
+    }
+  ]
+}</pre>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <div>
+          <strong style="color:var(--text)">Crafted by Monowar Husain</strong>
+          <span style="color:var(--muted)"> (<code>iMono</code>)</span>
+        </div>
+        <div style="margin-top:6px;">
+          <a href="https://github.com/MonowarHusain" target="_blank" rel="noopener" style="color:var(--sky)">github.com/MonowarHusain</a>
+          ·
+          <a href="https://mono.bro.bd" target="_blank" rel="noopener" style="color:var(--emerald)">mono.bro.bd</a>
+        </div>
+        <div style="margin-top:6px;">
+          <code>agy-monitor</code> runs 100% locally on <code>127.0.0.1</code> — zero cloud telemetry.
+        </div>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/MonowarHusain/agy-monitor" target="_blank" rel="noopener">Repository</a>
+        <a href="https://github.com/MonowarHusain/agy-monitor/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+        <a href="https://github.com/MonowarHusain/agy-monitor/issues" target="_blank" rel="noopener">Issues</a>
+      </div>
+    </div>
+  </footer>
 
   <script>
     function fmtCompact(n) {
@@ -1161,6 +1403,96 @@
     document.getElementById('lightbox-close').addEventListener('click', closeLightbox);
     lightbox.addEventListener('click', e => { if (e.target === lightbox) closeLightbox(); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLightbox(); });
+
+    const INSTALL_SNIPPETS = {
+      venv: {
+        label: 'zsh — virtualenv setup with prebuilt macOS wheels',
+        code: `git clone https://github.com/MonowarHusain/agy-monitor.git
+cd agy-monitor
+
+python3 -m venv .venv
+source .venv/bin/activate
+
+pip install --upgrade pip
+pip install --only-binary=:all: "pyobjc-framework-Cocoa>=11.1"
+pip install --no-deps "rumps>=0.4.0"
+
+.venv/bin/python monitor.py`
+      },
+      bg: {
+        label: 'zsh — detached background launch (nohup)',
+        code: `cd ~/Development/agy-monitor
+nohup .venv/bin/python monitor.py >/tmp/agy-monitor.log 2>&1 &
+
+# Open the dashboard
+open http://127.0.0.1:4599`
+      },
+      launchd: {
+        label: '~/Library/LaunchAgents/com.imono.agy-monitor.plist',
+        code: `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.imono.agy-monitor</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/YOUR_USER/Development/agy-monitor/.venv/bin/python</string>
+        <string>/Users/YOUR_USER/Development/agy-monitor/monitor.py</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>/tmp/agy-monitor.out.log</string>
+    <key>StandardErrorPath</key><string>/tmp/agy-monitor.err.log</string>
+</dict>
+</plist>
+
+# Load agent:
+# launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.imono.agy-monitor.plist`
+      }
+    };
+
+    const installCodeEl = document.getElementById('install-code');
+    const installFileEl = document.getElementById('install-filename');
+
+    function setInstallTab(tabKey) {
+      const item = INSTALL_SNIPPETS[tabKey] || INSTALL_SNIPPETS.venv;
+      installFileEl.textContent = item.label;
+      installCodeEl.textContent = item.code;
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        const active = btn.dataset.tab === tabKey;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+      });
+    }
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => setInstallTab(btn.dataset.tab));
+    });
+    setInstallTab('venv');
+
+    document.querySelectorAll('.copy-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const target = document.getElementById(btn.dataset.copyTarget);
+        if (!target) return;
+        try {
+          await navigator.clipboard.writeText(target.textContent);
+        } catch (_) {
+          const ta = document.createElement('textarea');
+          ta.value = target.textContent;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        const orig = btn.textContent;
+        btn.textContent = 'Copied!';
+        btn.classList.add('copied');
+        setTimeout(() => {
+          btn.textContent = orig;
+          btn.classList.remove('copied');
+        }, 1500);
+      });
+    });
   </script>
 </body>
 </html>
