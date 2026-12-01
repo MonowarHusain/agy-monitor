@@ -770,9 +770,25 @@ HTML_PAGE = """<!doctype html>
     .seg button + button { border-left: 1px solid var(--border); }
     .seg button.active { background: var(--border); color: var(--text); font-weight: 700; }
     .bars { display: flex; align-items: flex-end; gap: 12px; height: 140px; padding-top: 16px; }
+    .bars.compact { gap: 4px; }
     .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
     .bar { width: 100%; max-width: 48px; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 4px; }
+    .bars.compact .bar { max-width: none; }
     .bar.tokens { background: var(--accent-2); }
+    .bar-tick { color: var(--muted); font-size: 10px; height: 14px; line-height: 14px; white-space: nowrap; }
+    .yr-summary {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+      padding: 10px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+    }
+    @media (max-width: 760px) { .yr-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .yr-stat .label { margin-bottom: 2px; }
+    .yr-val { font-size: 15px; font-weight: 700; }
     .src-badge {
       display: inline-block;
       padding: 2px 6px;
@@ -803,12 +819,20 @@ HTML_PAGE = """<!doctype html>
 
     <div class="section">
       <div class="sec-head">
-        <div class="label" style="margin:0">7-Day Activity</div>
-        <div class="seg" role="group" aria-label="7-Day chart metric">
-          <button type="button" id="btn-turns" class="active" onclick="setChartMode('turns')">Turns</button>
-          <button type="button" id="btn-tokens" onclick="setChartMode('tokens')">Tokens</button>
+        <div class="label" id="activity-title" style="margin:0">7-Day Activity</div>
+        <div class="hdr-right">
+          <div class="seg" role="group" aria-label="Activity range">
+            <button type="button" id="btn-7d" class="active" onclick="setChartRange('7d')">7D</button>
+            <button type="button" id="btn-30d" onclick="setChartRange('30d')">30D</button>
+            <button type="button" id="btn-1y" onclick="setChartRange('1y')">1Y</button>
+          </div>
+          <div class="seg" role="group" aria-label="Activity metric">
+            <button type="button" id="btn-turns" class="active" onclick="setChartMode('turns')">Turns</button>
+            <button type="button" id="btn-tokens" onclick="setChartMode('tokens')">Tokens</button>
+          </div>
         </div>
       </div>
+      <div id="yearly-summary" style="display:none"></div>
       <div class="bars" id="chart"></div>
     </div>
 
@@ -843,6 +867,7 @@ HTML_PAGE = """<!doctype html>
     }
 
     let chartMode = 'turns';
+    let chartRange = '7d';
     let lastData = null;
 
     function setChartMode(mode) {
@@ -852,20 +877,86 @@ HTML_PAGE = """<!doctype html>
       renderChart();
     }
 
+    function setChartRange(range) {
+      chartRange = ['7d', '30d', '1y'].includes(range) ? range : '7d';
+      document.getElementById('btn-7d').classList.toggle('active', chartRange === '7d');
+      document.getElementById('btn-30d').classList.toggle('active', chartRange === '30d');
+      document.getElementById('btn-1y').classList.toggle('active', chartRange === '1y');
+      renderChart();
+    }
+
     function renderChart() {
       if (!lastData) return;
-      const rows = lastData.daily_7d || [];
       const key = chartMode;
+      const titleEl = document.getElementById('activity-title');
+      const summaryEl = document.getElementById('yearly-summary');
+      const chartEl = document.getElementById('chart');
+
+      const d365 = lastData.daily_365d || [];
+      let rows = [];
+      let isCompact = false;
+
+      if (chartRange === '1y') {
+        titleEl.textContent = '1-Year Activity (Monthly Rollup)';
+        rows = lastData.monthly_12m || [];
+
+        const totalPrompts = d365.reduce((acc, x) => acc + (x.turns || 0), 0);
+        const totalTokens = d365.reduce((acc, x) => acc + (x.tokens || 0), 0);
+        const activeDays = d365.filter(x => (x.turns || 0) > 0 || (x.tokens || 0) > 0).length;
+        let peak = null;
+        for (const x of d365) {
+          if (!peak || (x[key] || 0) > (peak[key] || 0)) peak = x;
+        }
+        const peakVal = peak && (peak[key] || 0) > 0
+          ? `${esc(peak.date)} (${chartMode === 'tokens' ? fmtCompact(peak.tokens) : peak.turns + 't'})`
+          : '—';
+
+        summaryEl.style.display = 'block';
+        summaryEl.innerHTML = `
+          <div class="yr-summary">
+            <div class="yr-stat"><div class="label">Total Prompts (1Y)</div><div class="yr-val">${totalPrompts.toLocaleString()}</div></div>
+            <div class="yr-stat"><div class="label">Total Tokens (1Y)</div><div class="yr-val" title="${totalTokens.toLocaleString()} tokens">${fmtCompact(totalTokens)}</div></div>
+            <div class="yr-stat"><div class="label">Active Days</div><div class="yr-val">${activeDays} / 365</div></div>
+            <div class="yr-stat"><div class="label">Peak Day</div><div class="yr-val">${peakVal}</div></div>
+          </div>
+        `;
+      } else {
+        summaryEl.style.display = 'none';
+        summaryEl.innerHTML = '';
+        if (chartRange === '30d') {
+          titleEl.textContent = '30-Day Activity';
+          rows = d365.length ? d365.slice(-30) : (lastData.daily_7d || []);
+          isCompact = true;
+        } else {
+          titleEl.textContent = '7-Day Activity';
+          rows = d365.length ? d365.slice(-7) : (lastData.daily_7d || []);
+        }
+      }
+
+      chartEl.classList.toggle('compact', isCompact);
       const maxVal = Math.max(1, ...rows.map(x => x[key] || 0));
-      document.getElementById('chart').innerHTML = rows.map(x => {
+
+      chartEl.innerHTML = rows.map((x, idx) => {
         const val = x[key] || 0;
         const h = Math.max(4, Math.round((val / maxVal) * 90));
-        const label = chartMode === 'tokens' ? fmtCompact(val) : String(val);
+        const rawDate = x.month || x.date || '';
+        const valText = chartMode === 'tokens' ? fmtCompact(val) : String(val);
+
+        let topLabel = valText;
+        let bottomLabel = chartRange === '1y' ? rawDate : rawDate.slice(5);
+        if (isCompact) {
+          const isPeak = val > 0 && val === maxVal;
+          topLabel = isPeak ? valText : '';
+          const showTick = idx === 0 || idx === rows.length - 1 || idx % 7 === 0;
+          bottomLabel = showTick ? rawDate.slice(5) : '';
+        }
+
+        const extraTip = chartRange === '1y' ? ` · ${x.active_days || 0} active days` : '';
         return `
-          <div class="bar-col" title="${esc(x.date)}: ${x.turns} turns · ${x.tokens.toLocaleString()} tokens">
-            <div class="sub">${label}</div>
+          <div class="bar-col" title="${esc(rawDate)}: ${x.turns} turns · ${x.tokens.toLocaleString()} tokens${extraTip}">
+            <div class="bar-tick">${esc(topLabel)}</div>
             <div class="bar ${chartMode === 'tokens' ? 'tokens' : ''}" style="height:${h}px"></div>
-            <div class="sub">${esc(x.date.slice(5))}</div>
+            <div class="bar-tick">${esc(bottomLabel)}</div>
           </div>
         `;
       }).join('');
