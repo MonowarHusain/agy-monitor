@@ -365,16 +365,27 @@ def collect_metrics():
 
     window_events = [e for e in all_events if e["ts"] >= window_start]
     window_turns = count_turns(window_events)
+    window_tokens = sum(e["inp"] + e["out"] for e in window_events)
+    window_avg_tokens = round(window_tokens / window_turns) if window_turns > 0 else 0
 
     if window_events:
         oldest = min(e["ts"] for e in window_events)
         reset_at = oldest + timedelta(hours=WINDOW_HOURS)
         rem = max(timedelta(0), reset_at - now)
-        hrs, rem_sec = divmod(int(rem.total_seconds()), 3600)
+        total_win_secs = WINDOW_HOURS * 3600
+        rem_secs = int(rem.total_seconds())
+        elapsed_secs = max(0, total_win_secs - rem_secs)
+        window_elapsed_pct = round(min(100.0, max(0.0, (elapsed_secs / total_win_secs) * 100)), 1)
+        hrs, rem_sec = divmod(rem_secs, 3600)
         mins = rem_sec // 60
         reset_countdown = f"{hrs}h {mins:02d}m"
-        reset_clock = reset_at.strftime("%I:%M %p")
+        e_hrs, e_rem = divmod(elapsed_secs, 3600)
+        e_mins = e_rem // 60
+        window_elapsed_str = f"{e_hrs}h {e_mins:02d}m"
+        reset_clock = reset_at.strftime("%I:%M %p").lstrip("0")
     else:
+        window_elapsed_pct = 0.0
+        window_elapsed_str = "0h 00m"
         reset_countdown = "Ready (Full)"
         reset_clock = "—"
 
@@ -436,6 +447,10 @@ def collect_metrics():
     return {
         "updated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
         "window_turns": window_turns,
+        "window_tokens": window_tokens,
+        "window_avg_tokens": window_avg_tokens,
+        "window_elapsed_pct": window_elapsed_pct,
+        "window_elapsed_str": window_elapsed_str,
         "reset_countdown": reset_countdown,
         "reset_clock": reset_clock,
         "today_turns": today_turns,
@@ -458,21 +473,127 @@ HTML_PAGE = """<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AGY // LOCAL TELEMETRY</title>
+  <title>ANTIGRAVITY // TELEMETRY</title>
   <style>
-    :root { --bg: #0d1117; --panel: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e; --accent: #3fb950; }
+    :root {
+      --bg: #0b0f14;
+      --panel: #121820;
+      --panel-2: #18202a;
+      --border: #2a3441;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3fb950;
+      --accent-2: #58a6ff;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
-    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 20px; }
-    h1 { font-size: 15px; margin: 0; letter-spacing: 0.08em; }
-    .badge { padding: 3px 8px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px; }
-    .on { color: var(--accent); border-color: var(--accent); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 14px;
+      margin-bottom: 20px;
+    }
+    h1 { font-size: 15px; margin: 0; letter-spacing: 0.08em; font-weight: 700; }
+    .hdr-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      border-radius: 4px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border); }
+    .pill.on { color: var(--text); border-color: var(--accent); }
+    .pill.on .dot { background: var(--accent); }
+    button.btn {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 4px 10px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    button.btn:hover { border-color: var(--text); }
+    .hero {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+    .hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .hero-metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .metric-box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 10px 12px;
+    }
+    .prog-track {
+      width: 100%;
+      height: 10px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+    .prog-fill {
+      height: 100%;
+      background: var(--accent);
+      transition: width 0.25s ease;
+    }
+    .prog-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    .caption {
+      font-size: 11px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+      margin: 0;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 18px; }
     .card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 14px; }
-    .label { color: var(--muted); font-size: 11px; text-transform: uppercase; margin-bottom: 6px; }
+    .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px; }
     .val { font-size: 22px; font-weight: 700; }
     .sub { color: var(--muted); font-size: 11px; margin-top: 4px; }
-    .section { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 16px; margin-bottom: 20px; }
+    .section { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 16px; margin-bottom: 18px; }
     .bars { display: flex; align-items: flex-end; gap: 12px; height: 130px; padding-top: 16px; }
     .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; }
     .bar { width: 100%; max-width: 44px; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 4px; }
@@ -482,37 +603,86 @@ HTML_PAGE = """<!doctype html>
   </style>
 </head>
 <body>
-  <header>
-    <h1>◈ ANTIGRAVITY // MAC LOCAL TELEMETRY</h1>
-    <div id="status-badges"></div>
-  </header>
-  <div class="grid" id="kpi-grid"></div>
-  <div class="section">
-    <div class="label">7-Day Prompt Activity</div>
-    <div class="bars" id="chart"></div>
+  <div class="wrap">
+    <header>
+      <h1>◈ ANTIGRAVITY // TELEMETRY</h1>
+      <div class="hdr-right" id="header-status"></div>
+    </header>
+
+    <section class="hero" id="window-hero"></section>
+
+    <div class="grid" id="kpi-grid"></div>
+
+    <div class="section">
+      <div class="label">7-Day Prompt Activity</div>
+      <div class="bars" id="chart"></div>
+    </div>
+
+    <div class="section">
+      <div class="label">Recent Local Sessions (~/.gemini)</div>
+      <table>
+        <thead><tr><th>Session Summary</th><th>Last Seen</th></tr></thead>
+        <tbody id="sessions-body"></tbody>
+      </table>
+    </div>
   </div>
-  <div class="section">
-    <div class="label">Recent Local Sessions (~/.gemini)</div>
-    <table>
-      <thead><tr><th>Session Summary</th><th>Last Seen</th></tr></thead>
-      <tbody id="sessions-body"></tbody>
-    </table>
-  </div>
+
   <script>
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
     async function refresh() {
       const res = await fetch('/api/stats');
       const d = await res.json();
-      document.getElementById('status-badges').innerHTML = `
-        <span class="badge ${d.cli_running ? 'on' : ''}">CLI: ${d.cli_running ? 'ACTIVE' : 'IDLE'}</span>
-        <span class="badge ${d.ide_running ? 'on' : ''}">IDE: ${d.ide_running ? 'ACTIVE' : 'IDLE'}</span>
-        <span class="badge">SYNC: ${d.updated_at}</span>
+
+      document.getElementById('header-status').innerHTML = `
+        <span class="pill ${d.cli_running ? 'on' : ''}"><span class="dot"></span>CLI: ${d.cli_running ? 'ACTIVE' : 'IDLE'}</span>
+        <span class="pill ${d.ide_running ? 'on' : ''}"><span class="dot"></span>IDE: ${d.ide_running ? 'ACTIVE' : 'IDLE'}</span>
+        <span class="pill">SYNC: ${esc(d.updated_at)}</span>
+        <button class="btn" type="button" onclick="refresh()">Refresh</button>
       `;
+
+      const winActive = d.window_turns > 0;
+      const pct = Math.min(100, Math.max(0, Number(d.window_elapsed_pct || 0)));
+      document.getElementById('window-hero').innerHTML = `
+        <div class="hero-top">
+          <div class="label" style="margin:0">5-Hour Rolling Quota Window</div>
+          <span class="pill ${winActive ? 'on' : ''}">${winActive ? 'ACTIVE WINDOW' : 'READY (FULL)'}</span>
+        </div>
+        <div class="hero-metrics">
+          <div class="metric-box">
+            <div class="label">Window Turns</div>
+            <div class="val">${d.window_turns}</div>
+            <div class="sub">Prompts in trailing 5h</div>
+          </div>
+          <div class="metric-box">
+            <div class="label">Avg Tokens / Turn</div>
+            <div class="val">${(d.window_avg_tokens || 0).toLocaleString()}</div>
+            <div class="sub">${(d.window_tokens || 0).toLocaleString()} window tokens</div>
+          </div>
+          <div class="metric-box">
+            <div class="label">Next Quota Recovery</div>
+            <div class="val">${esc(d.reset_countdown)}</div>
+            <div class="sub">Clock: ${esc(d.reset_clock)}</div>
+          </div>
+        </div>
+        <div class="prog-track" aria-label="5-hour window elapsed progress">
+          <div class="prog-fill" style="width:${pct}%"></div>
+        </div>
+        <div class="prog-meta">
+          <span>Elapsed: ${esc(d.window_elapsed_str || '0h 00m')} (${pct}%)</span>
+          <span>Remaining: ${esc(d.reset_countdown)}</span>
+        </div>
+        <p class="caption">Rolling 5-hour quota window: each prompt automatically recovers its quota slot 5 hours after it was sent, freeing capacity as your oldest turn ages out.</p>
+      `;
+
       document.getElementById('kpi-grid').innerHTML = `
-        <div class="card"><div class="label">5h Rolling Window</div><div class="val">${d.window_turns} turns</div><div class="sub">Window resets: ${d.reset_countdown} (${d.reset_clock})</div></div>
-        <div class="card"><div class="label">Today's Prompts</div><div class="val">${d.today_turns}</div><div class="sub">Local JSONL transcript turns</div></div>
+        <div class="card"><div class="label">Today's Prompts</div><div class="val">${d.today_turns}</div><div class="sub">First active: ${esc(d.first_active_today || '—')}</div></div>
         <div class="card"><div class="label">Today's Tokens</div><div class="val">${(d.today_inp + d.today_out).toLocaleString()}</div><div class="sub">In: ${d.today_inp.toLocaleString()} · Out: ${d.today_out.toLocaleString()}</div></div>
-        <div class="card"><div class="label">Prompt Cache Hit</div><div class="val">${d.cache_ratio}%</div><div class="sub">${d.today_cache.toLocaleString()} cached tokens</div></div>
+        <div class="card"><div class="label">Prompt Cache Hit</div><div class="val">${d.cache_available ? d.cache_ratio + '%' : 'N/A'}</div><div class="sub">${d.today_cache.toLocaleString()} cached tokens</div></div>
       `;
+
       const maxT = Math.max(1, ...d.daily_7d.map(x => x.turns));
       document.getElementById('chart').innerHTML = d.daily_7d.map(x => `
         <div class="bar-col">
@@ -521,9 +691,10 @@ HTML_PAGE = """<!doctype html>
           <div class="sub">${x.date.slice(5)}</div>
         </div>
       `).join('');
+
       document.getElementById('sessions-body').innerHTML = d.sessions.length
-        ? d.sessions.map(s => `<tr><td>${s.title}</td><td>${s.updated}</td></tr>`).join('')
-        : '<tr><td colspan="2" style="color:#8b949e">No SQLite session summaries indexed yet.</td></tr>';
+        ? d.sessions.map(s => `<tr><td>${esc(s.title)}</td><td>${esc(s.updated)}</td></tr>`).join('')
+        : '<tr><td colspan="2" style="color:#8b949e">No local sessions indexed yet.</td></tr>';
     }
     refresh();
     setInterval(refresh, 15000);
