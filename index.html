@@ -503,6 +503,149 @@
       .sim-hero-metrics, .kpi-grid { grid-template-columns: 1fr; }
       .yr-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
+
+    /* Screenshot Gallery & Lightbox */
+    .shot-grid {
+      display: grid;
+      grid-template-columns: 0.8fr 1.1fr 1.1fr;
+      gap: 14px;
+      align-items: stretch;
+    }
+    .shot-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      cursor: pointer;
+    }
+    .shot-card:hover { border-color: var(--sky); }
+    .shot-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .shot-frame {
+      flex: 1;
+      padding: 12px;
+      background: #090d12;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 210px;
+    }
+    .shot-frame img {
+      max-width: 100%;
+      max-height: 260px;
+      width: auto;
+      height: auto;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      display: block;
+    }
+    .shot-cap {
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: #05080ce6;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-inner {
+      max-width: 1040px;
+      max-height: 92vh;
+      background: var(--card);
+      border: 1px solid var(--border-hi);
+      border-radius: 6px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .lightbox-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .lightbox-body {
+      padding: 16px;
+      overflow: auto;
+      background: #080b10;
+      text-align: center;
+    }
+    .lightbox-body img {
+      max-width: 100%;
+      max-height: 76vh;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+
+    /* Architecture 3-Stage Flow */
+    .arch-flow {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr;
+      gap: 12px;
+      align-items: stretch;
+    }
+    .arch-stage {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .arch-num {
+      font-size: 11px;
+      color: var(--emerald);
+      font-weight: 700;
+      letter-spacing: 0.06em;
+    }
+    .arch-title {
+      font-size: 14px;
+      font-weight: 700;
+      margin: 0;
+    }
+    .arch-list {
+      margin: 4px 0 0;
+      padding-left: 16px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .arch-list li + li { margin-top: 4px; }
+    .arch-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--sky);
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    @media (max-width: 900px) {
+      .shot-grid { grid-template-columns: 1fr; }
+      .arch-flow { grid-template-columns: 1fr; }
+      .arch-arrow { transform: rotate(90deg); padding: 4px 0; }
+    }
   </style>
 </head>
 <body>
@@ -678,8 +821,85 @@
       </div>
     </section>
 
-    <section class="block" id="screenshots"></section>
-    <section class="block" id="architecture"></section>
+    <section class="block" id="screenshots">
+      <div class="sec-header">
+        <div>
+          <div class="sec-kicker">Real Captures</div>
+          <h2 class="sec-title">macOS Menu Bar &amp; Local Dashboard Screenshots</h2>
+          <p class="sec-desc">Unedited captures running locally on macOS. Click any screenshot to inspect full resolution.</p>
+        </div>
+      </div>
+      <div class="shot-grid">
+        <div class="shot-card" role="button" tabindex="0" data-src="assets/menubar-dropdown.png" data-caption="Native macOS Menu Bar Dropdown — 5h window, today's tokens, and CLI/IDE process status">
+          <div class="shot-head"><span>menubar-dropdown.png</span><span style="color:var(--emerald)">Click to zoom</span></div>
+          <div class="shot-frame"><img src="assets/menubar-dropdown.png" alt="agy-monitor macOS Menu Bar Dropdown" loading="lazy" /></div>
+          <div class="shot-cap">Native Cocoa `rumps` dropdown menu</div>
+        </div>
+        <div class="shot-card" role="button" tabindex="0" data-src="assets/dashboard-turns.jpg" data-caption="Local Telemetry Dashboard (Turns View) — 5h rolling quota bar, split bar, and 7-day prompt turns">
+          <div class="shot-head"><span>dashboard-turns.jpg</span><span style="color:var(--sky)">Click to zoom</span></div>
+          <div class="shot-frame"><img src="assets/dashboard-turns.jpg" alt="Telemetry Dashboard Turns View" loading="lazy" /></div>
+          <div class="shot-cap">7-Day Activity — Turns View (`127.0.0.1:4599`)</div>
+        </div>
+        <div class="shot-card" role="button" tabindex="0" data-src="assets/dashboard-tokens.jpg" data-caption="Local Telemetry Dashboard (Tokens View) — Input/Output token breakdown and session ledger">
+          <div class="shot-head"><span>dashboard-tokens.jpg</span><span style="color:var(--sky)">Click to zoom</span></div>
+          <div class="shot-frame"><img src="assets/dashboard-tokens.jpg" alt="Telemetry Dashboard Tokens View" loading="lazy" /></div>
+          <div class="shot-cap">7-Day Activity — Tokens View (`127.0.0.1:4599`)</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="architecture">
+      <div class="sec-header">
+        <div>
+          <div class="sec-kicker">Architecture</div>
+          <h2 class="sec-title">How It Works (Local-First Pipeline)</h2>
+          <p class="sec-desc">Single-process Python runtime with stat-cached JSONL parsing, read-only SQLite inspection, and loopback-only serving.</p>
+        </div>
+      </div>
+      <div class="arch-flow">
+        <div class="arch-stage">
+          <div class="arch-num">STAGE 01 // COLLECT</div>
+          <h3 class="arch-title"><code>~/.gemini/</code> Stat-Cached Scan</h3>
+          <ul class="arch-list">
+            <li>Incremental <code>(st_mtime, st_size)</code> cache skips unchanged <code>*.jsonl</code> transcripts (35-day lookback).</li>
+            <li>Extracts user/model turns, model names, and extended cache token fields.</li>
+            <li>Read-only SQLite URI (<code>?mode=ro</code>) + brain folder scan + <code>ps -axo comm</code> process checks.</li>
+          </ul>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <div class="arch-stage">
+          <div class="arch-num">STAGE 02 // PERSIST</div>
+          <h3 class="arch-title"><code>~/.agy-monitor/history.db</code></h3>
+          <ul class="arch-list">
+            <li>Upserts daily aggregates into <code>daily_metrics</code> under a thread lock.</li>
+            <li>Retains <strong>365 days</strong> of history past <code>~/.gemini/</code>'s 30-day retention sweep.</li>
+            <li>Computes contiguous <code>daily_365d</code> and 12 trailing <code>monthly_12m</code> rollups.</li>
+          </ul>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <div class="arch-stage">
+          <div class="arch-num">STAGE 03 // SERVE</div>
+          <h3 class="arch-title">Cocoa Menu Bar + HTTP</h3>
+          <ul class="arch-list">
+            <li>Main-thread <code>rumps</code> Cocoa loop updates <code>◈ &lt;turns&gt;t · &lt;countdown&gt;</code> every 15s.</li>
+            <li>Daemon <code>ThreadingHTTPServer</code> bound strictly to <code>127.0.0.1:4599</code>.</li>
+            <li>Serves inline dark UI (<code>GET /</code>) and live JSON (<code>GET /api/stats</code>).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Screenshot preview">
+      <div class="lightbox-inner">
+        <div class="lightbox-bar">
+          <span id="lightbox-caption">Screenshot</span>
+          <button type="button" class="btn" id="lightbox-close">Close [Esc]</button>
+        </div>
+        <div class="lightbox-body">
+          <img id="lightbox-img" src="" alt="" />
+        </div>
+      </div>
+    </div>
     <section class="block" id="install"></section>
     <section class="block" id="api"></section>
   </main>
@@ -915,6 +1135,32 @@
     });
 
     renderSim();
+
+    const lightbox = document.getElementById('lightbox');
+    const lightboxImg = document.getElementById('lightbox-img');
+    const lightboxCap = document.getElementById('lightbox-caption');
+
+    function openLightbox(src, caption) {
+      lightboxImg.src = src;
+      lightboxImg.alt = caption;
+      lightboxCap.textContent = caption;
+      lightbox.classList.add('open');
+    }
+    function closeLightbox() {
+      lightbox.classList.remove('open');
+      lightboxImg.src = '';
+    }
+
+    document.querySelectorAll('.shot-card').forEach(card => {
+      const trigger = () => openLightbox(card.dataset.src, card.dataset.caption);
+      card.addEventListener('click', trigger);
+      card.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); trigger(); }
+      });
+    });
+    document.getElementById('lightbox-close').addEventListener('click', closeLightbox);
+    lightbox.addEventListener('click', e => { if (e.target === lightbox) closeLightbox(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLightbox(); });
   </script>
 </body>
 </html>
