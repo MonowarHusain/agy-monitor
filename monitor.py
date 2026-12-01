@@ -588,8 +588,42 @@ HTML_PAGE = """<!doctype html>
       padding-top: 10px;
       margin: 0;
     }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
     .card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 14px; }
+    .split-bar {
+      display: flex;
+      width: 100%;
+      height: 8px;
+      border-radius: 4px;
+      overflow: hidden;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      margin-top: 10px;
+    }
+    .split-in { background: var(--accent-2); height: 100%; }
+    .split-out { background: var(--accent); height: 100%; }
+    .split-legend {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 5px;
+    }
+    .model-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .model-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 8px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      font-size: 11px;
+    }
+    .model-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .model-meta { color: var(--muted); white-space: nowrap; }
     .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px; }
     .val { font-size: 22px; font-weight: 700; }
     .sub { color: var(--muted); font-size: 11px; margin-top: 4px; }
@@ -630,6 +664,14 @@ HTML_PAGE = """<!doctype html>
   <script>
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function fmtCompact(n) {
+      const v = Number(n || 0);
+      if (v >= 1_000_000) return (v / 1_000_000).toFixed(2).replace(/\.00$/, '') + 'M';
+      if (v >= 10_000) return Math.round(v / 1_000) + 'K';
+      if (v >= 1_000) return (v / 1_000).toFixed(1).replace(/\.0$/, '') + 'K';
+      return String(v);
     }
 
     async function refresh() {
@@ -677,10 +719,50 @@ HTML_PAGE = """<!doctype html>
         <p class="caption">Rolling 5-hour quota window: each prompt automatically recovers its quota slot 5 hours after it was sent, freeing capacity as your oldest turn ages out.</p>
       `;
 
+      const totalTok = (d.today_inp || 0) + (d.today_out || 0);
+      const inPct = totalTok > 0 ? Math.round((d.today_inp / totalTok) * 1000) / 10 : 0;
+      const outPct = totalTok > 0 ? Math.round((100 - inPct) * 10) / 10 : 0;
+      const modelsHtml = (d.models_today && d.models_today.length)
+        ? `<div class="model-list">${d.models_today.map(m => `
+            <div class="model-row" title="${m.tokens.toLocaleString()} tokens (${m.inp.toLocaleString()} in / ${m.out.toLocaleString()} out)">
+              <span class="model-name">${esc(m.model)}</span>
+              <span class="model-meta">${m.turns}t · ${fmtCompact(m.tokens)}</span>
+            </div>`).join('')}</div>`
+        : '<div class="sub">No active models logged today</div>';
+
+      const cacheVal = d.cache_available ? `${d.cache_ratio}%` : 'N/A';
+      const cacheSub = d.cache_available
+        ? `<span title="${d.today_cache.toLocaleString()} cached tokens">${fmtCompact(d.today_cache)} (${d.today_cache.toLocaleString()}) cached</span>`
+        : 'Cache counters absent in local logs';
+
       document.getElementById('kpi-grid').innerHTML = `
-        <div class="card"><div class="label">Today's Prompts</div><div class="val">${d.today_turns}</div><div class="sub">First active: ${esc(d.first_active_today || '—')}</div></div>
-        <div class="card"><div class="label">Today's Tokens</div><div class="val">${(d.today_inp + d.today_out).toLocaleString()}</div><div class="sub">In: ${d.today_inp.toLocaleString()} · Out: ${d.today_out.toLocaleString()}</div></div>
-        <div class="card"><div class="label">Prompt Cache Hit</div><div class="val">${d.cache_available ? d.cache_ratio + '%' : 'N/A'}</div><div class="sub">${d.today_cache.toLocaleString()} cached tokens</div></div>
+        <div class="card">
+          <div class="label">Today's Prompts</div>
+          <div class="val">${d.today_turns}</div>
+          <div class="sub">First active: ${esc(d.first_active_today || '—')}</div>
+          <div class="sub">Active models today: ${(d.models_today || []).length}</div>
+        </div>
+        <div class="card">
+          <div class="label">Today's Tokens</div>
+          <div class="val" title="${totalTok.toLocaleString()} exact tokens">${fmtCompact(totalTok)}</div>
+          <div class="sub" title="Input: ${d.today_inp.toLocaleString()} · Output: ${d.today_out.toLocaleString()}">
+            In: ${fmtCompact(d.today_inp)} (${d.today_inp.toLocaleString()}) · Out: ${fmtCompact(d.today_out)} (${d.today_out.toLocaleString()})
+          </div>
+          <div class="split-bar" title="Input ${inPct}% vs Output ${outPct}%">
+            <div class="split-in" style="width:${inPct}%"></div>
+            <div class="split-out" style="width:${outPct}%"></div>
+          </div>
+          <div class="split-legend">
+            <span>Input ${inPct}%</span>
+            <span>Output ${outPct}%</span>
+          </div>
+        </div>
+        <div class="card">
+          <div class="label">Prompt Cache &amp; Models</div>
+          <div class="val">${cacheVal}</div>
+          <div class="sub">${cacheSub}</div>
+          ${modelsHtml}
+        </div>
       `;
 
       const maxT = Math.max(1, ...d.daily_7d.map(x => x.turns));
