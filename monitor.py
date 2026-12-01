@@ -628,12 +628,38 @@ HTML_PAGE = """<!doctype html>
     .val { font-size: 22px; font-weight: 700; }
     .sub { color: var(--muted); font-size: 11px; margin-top: 4px; }
     .section { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 16px; margin-bottom: 18px; }
-    .bars { display: flex; align-items: flex-end; gap: 12px; height: 130px; padding-top: 16px; }
-    .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; }
-    .bar { width: 100%; max-width: 44px; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 4px; }
+    .sec-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; background: var(--panel-2); }
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 4px 10px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .seg button + button { border-left: 1px solid var(--border); }
+    .seg button.active { background: var(--border); color: var(--text); font-weight: 700; }
+    .bars { display: flex; align-items: flex-end; gap: 12px; height: 140px; padding-top: 16px; }
+    .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+    .bar { width: 100%; max-width: 48px; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 4px; }
+    .bar.tokens { background: var(--accent-2); }
+    .src-badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .src-badge.cli { border-color: var(--accent-2); color: var(--accent-2); }
+    .src-badge.ide { border-color: var(--accent); color: var(--accent); }
     table { width: 100%; border-collapse: collapse; }
     th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    td.num, th.num { text-align: right; white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -648,14 +674,28 @@ HTML_PAGE = """<!doctype html>
     <div class="grid" id="kpi-grid"></div>
 
     <div class="section">
-      <div class="label">7-Day Prompt Activity</div>
+      <div class="sec-head">
+        <div class="label" style="margin:0">7-Day Activity</div>
+        <div class="seg" role="group" aria-label="7-Day chart metric">
+          <button type="button" id="btn-turns" class="active" onclick="setChartMode('turns')">Turns</button>
+          <button type="button" id="btn-tokens" onclick="setChartMode('tokens')">Tokens</button>
+        </div>
+      </div>
       <div class="bars" id="chart"></div>
     </div>
 
     <div class="section">
-      <div class="label">Recent Local Sessions (~/.gemini)</div>
+      <div class="label">Recent Sessions (~/.gemini)</div>
       <table>
-        <thead><tr><th>Session Summary</th><th>Last Seen</th></tr></thead>
+        <thead>
+          <tr>
+            <th>Session</th>
+            <th>Source</th>
+            <th class="num">Turns</th>
+            <th class="num">Tokens</th>
+            <th class="num">Last Active</th>
+          </tr>
+        </thead>
         <tbody id="sessions-body"></tbody>
       </table>
     </div>
@@ -674,9 +714,39 @@ HTML_PAGE = """<!doctype html>
       return String(v);
     }
 
+    let chartMode = 'turns';
+    let lastData = null;
+
+    function setChartMode(mode) {
+      chartMode = mode === 'tokens' ? 'tokens' : 'turns';
+      document.getElementById('btn-turns').classList.toggle('active', chartMode === 'turns');
+      document.getElementById('btn-tokens').classList.toggle('active', chartMode === 'tokens');
+      renderChart();
+    }
+
+    function renderChart() {
+      if (!lastData) return;
+      const rows = lastData.daily_7d || [];
+      const key = chartMode;
+      const maxVal = Math.max(1, ...rows.map(x => x[key] || 0));
+      document.getElementById('chart').innerHTML = rows.map(x => {
+        const val = x[key] || 0;
+        const h = Math.max(4, Math.round((val / maxVal) * 90));
+        const label = chartMode === 'tokens' ? fmtCompact(val) : String(val);
+        return `
+          <div class="bar-col" title="${esc(x.date)}: ${x.turns} turns · ${x.tokens.toLocaleString()} tokens">
+            <div class="sub">${label}</div>
+            <div class="bar ${chartMode === 'tokens' ? 'tokens' : ''}" style="height:${h}px"></div>
+            <div class="sub">${esc(x.date.slice(5))}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
     async function refresh() {
       const res = await fetch('/api/stats');
       const d = await res.json();
+      lastData = d;
 
       document.getElementById('header-status').innerHTML = `
         <span class="pill ${d.cli_running ? 'on' : ''}"><span class="dot"></span>CLI: ${d.cli_running ? 'ACTIVE' : 'IDLE'}</span>
@@ -765,18 +835,18 @@ HTML_PAGE = """<!doctype html>
         </div>
       `;
 
-      const maxT = Math.max(1, ...d.daily_7d.map(x => x.turns));
-      document.getElementById('chart').innerHTML = d.daily_7d.map(x => `
-        <div class="bar-col">
-          <div class="sub">${x.turns}</div>
-          <div class="bar" style="height:${Math.max(4, Math.round((x.turns / maxT) * 90))}px"></div>
-          <div class="sub">${x.date.slice(5)}</div>
-        </div>
-      `).join('');
+      renderChart();
 
-      document.getElementById('sessions-body').innerHTML = d.sessions.length
-        ? d.sessions.map(s => `<tr><td>${esc(s.title)}</td><td>${esc(s.updated)}</td></tr>`).join('')
-        : '<tr><td colspan="2" style="color:#8b949e">No local sessions indexed yet.</td></tr>';
+      document.getElementById('sessions-body').innerHTML = (d.sessions && d.sessions.length)
+        ? d.sessions.map(s => `
+            <tr>
+              <td>${esc(s.title)}</td>
+              <td><span class="src-badge ${s.source === 'CLI' ? 'cli' : 'ide'}">${esc(s.source || 'IDE')}</span></td>
+              <td class="num">${s.turns ?? 0}</td>
+              <td class="num" title="${(s.tokens || 0).toLocaleString()} tokens">${fmtCompact(s.tokens || 0)}</td>
+              <td class="num">${esc(s.updated || '—')}</td>
+            </tr>`).join('')
+        : '<tr><td colspan="5" style="color:#8b949e">No local sessions indexed yet.</td></tr>';
     }
     refresh();
     setInterval(refresh, 15000);
