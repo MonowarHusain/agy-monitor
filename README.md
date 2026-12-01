@@ -10,6 +10,20 @@ Repository: [https://github.com/MonowarHusain/agy-monitor](https://github.com/Mo
 
 ---
 
+## Preview
+
+### macOS Menu Bar Widget
+<p align="center">
+  <img src="assets/menubar-dropdown.png" alt="agy-monitor macOS Menu Bar Dropdown" width="300" />
+</p>
+
+### Local Telemetry Dashboard ([`http://127.0.0.1:4599`](http://127.0.0.1:4599))
+| 7-Day Activity (Turns View) | 7-Day Activity (Tokens View) |
+| :---: | :---: |
+| <img src="assets/dashboard-turns.jpg" alt="Telemetry Dashboard Turns View" width="415" /> | <img src="assets/dashboard-tokens.jpg" alt="Telemetry Dashboard Tokens View" width="415" /> |
+
+---
+
 ## Key Features
 
 - **Native macOS Menu Bar Ticker & Dropdown:** Displays live rolling-window status (`◈ <turns>t · <countdown>`, or `◈ Ready` when idle) in the macOS menu bar with a native dropdown menu showing window turns, exact reset time, daily prompt/token totals, `CLI` / `IDE` process status, and one-click dashboard launch.
