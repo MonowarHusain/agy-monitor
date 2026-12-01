@@ -148,11 +148,150 @@ def scan_jsonl_file(path: Path):
     return events
 
 
+def format_relative_time(dt: datetime, now: datetime) -> str:
+    secs = max(0, int((now - dt).total_seconds()))
+    if secs < 60:
+        return "just now"
+    mins = secs // 60
+    if mins < 60:
+        return f"{mins}m ago"
+    hrs = mins // 60
+    if hrs < 24:
+        return f"{hrs}h ago"
+    days = hrs // 24
+    return f"{days}d ago"
+
+
+def extract_session_title(session_dir: Path, transcript_path: Path = None) -> str:
+    task_md = session_dir / "task.md"
+    if task_md.is_file():
+        try:
+            for line in task_md.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = line.strip()
+                if s.startswith("#"):
+                    heading = s.lstrip("#").strip()
+                    if heading:
+                        return heading[:64]
+        except OSError:
+            pass
+
+    for meta_path in sorted(session_dir.glob("*.json")):
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(meta, dict):
+                for key in ("title", "summary", "name", "taskName"):
+                    val = meta.get(key)
+                    if isinstance(val, str) and val.strip():
+                        return val.strip()[:64]
+        except Exception:
+            continue
+
+    if transcript_path and transcript_path.is_file():
+        try:
+            with transcript_path.open("r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    role = str(obj.get("role") or obj.get("type") or obj.get("author") or "").lower()
+                    if role in ("user", "human", "prompt", "user_message", "user_input"):
+                        content = obj.get("content") or obj.get("text") or obj.get("prompt") or ""
+                        if isinstance(content, str) and content.strip():
+                            cleaned = re.sub(r"</?[A-Z_]+>", " ", content)
+                            cleaned = re.sub(r"\s+", " ", cleaned).strip()
+                            if cleaned:
+                                return cleaned[:64]
+        except OSError:
+            pass
+
+    return session_dir.name[:64]
+
+
+def _pick_session_jsonl(session_dir: Path):
+    preferred = session_dir / ".system_generated" / "logs" / "transcript.jsonl"
+    if preferred.is_file():
+        return preferred
+    for candidate in sorted(session_dir.rglob("*.jsonl")):
+        if "chunks" not in candidate.parts and candidate.name != "transcript_full.jsonl":
+            return candidate
+    return None
+
+
 def read_recent_sessions():
+    now = datetime.now().astimezone()
     sessions = []
+    seen_keys = set()
     if not GEMINI_DIR.exists():
         return sessions
+
+    brain_roots = [
+        (GEMINI_DIR / "antigravity" / "brain", "IDE"),
+        (GEMINI_DIR / "antigravity-ide" / "brain", "IDE"),
+        (GEMINI_DIR / "antigravity-cli" / "brain", "CLI"),
+    ]
+
+    for root, source in brain_roots:
+        if not root.is_dir():
+            continue
+        for entry in root.iterdir():
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            seen_keys.add(entry.name)
+            transcript = _pick_session_jsonl(entry)
+            events = scan_jsonl_file(transcript) if transcript else []
+            turns = count_turns(events)
+            tokens = sum(e["inp"] + e["out"] for e in events)
+            try:
+                mtime_dt = datetime.fromtimestamp(
+                    (transcript or entry).stat().st_mtime
+                ).astimezone()
+            except OSError:
+                mtime_dt = now
+            last_dt = max((e["ts"] for e in events), default=mtime_dt)
+            sessions.append({
+                "title": extract_session_title(entry, transcript),
+                "source": source,
+                "turns": turns,
+                "tokens": tokens,
+                "updated": format_relative_time(last_dt, now),
+                "_sort_ts": last_dt.timestamp(),
+            })
+
+    # Also inspect any standalone .jsonl parent folders outside brain roots
+    for p in GEMINI_DIR.rglob("*.jsonl"):
+        if "brain" in p.parts or "chunks" in p.parts or p.name == "transcript_full.jsonl":
+            continue
+        parent = p.parent
+        key = str(parent)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        events = scan_jsonl_file(p)
+        if not events:
+            continue
+        source = "CLI" if any("cli" in part.lower() for part in p.parts) else "IDE"
+        last_dt = max(e["ts"] for e in events)
+        sessions.append({
+            "title": extract_session_title(parent, p),
+            "source": source,
+            "turns": count_turns(events),
+            "tokens": sum(e["inp"] + e["out"] for e in events),
+            "updated": format_relative_time(last_dt, now),
+            "_sort_ts": last_dt.timestamp(),
+        })
+
+    # Fallback read-only SQLite inspection for indexed session titles
     for db_path in GEMINI_DIR.rglob("*.db"):
+        stem = db_path.stem
+        if stem in seen_keys:
+            continue
+        source = "CLI" if any("cli" in part.lower() for part in db_path.parts) else "IDE"
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
             cur = conn.cursor()
@@ -166,17 +305,29 @@ def read_recent_sessions():
                 title_col = next((c for c in cols if "title" in c.lower() or "summary" in c.lower() or "name" in c.lower()), None)
                 time_col = next((c for c in cols if "time" in c.lower() or "updated" in c.lower() or "created" in c.lower()), None)
                 if title_col:
-                    q = f"SELECT {title_col}" + (f", {time_col}" if time_col else "") + f" FROM {tbl} LIMIT 15"
+                    q = f"SELECT {title_col}" + (f", {time_col}" if time_col else "") + f" FROM {tbl} LIMIT 10"
                     for row in cur.execute(q):
                         if row[0]:
+                            dt = parse_timestamp(row[1]) if len(row) > 1 else None
+                            if dt is None:
+                                dt = datetime.fromtimestamp(db_path.stat().st_mtime).astimezone()
                             sessions.append({
                                 "title": str(row[0])[:64],
-                                "updated": str(row[1]) if len(row) > 1 and row[1] else "Recent",
+                                "source": source,
+                                "turns": 0,
+                                "tokens": 0,
+                                "updated": format_relative_time(dt, now),
+                                "_sort_ts": dt.timestamp(),
                             })
             conn.close()
         except Exception:
             continue
-    return sessions[:10]
+
+    sessions.sort(key=lambda s: s["_sort_ts"], reverse=True)
+    return [
+        {k: v for k, v in s.items() if k != "_sort_ts"}
+        for s in sessions[:10]
+    ]
 
 
 def check_running_processes():
