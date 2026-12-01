@@ -41,16 +41,54 @@ def parse_timestamp(val):
     return None
 
 
+CACHE_TOKEN_KEYS = (
+    "cachedContentTokenCount",
+    "cacheReadInputTokens",
+    "cachedInputTokens",
+    "cache_read_input_tokens",
+    "cached_tokens",
+    "cache_read_tokens",
+)
+UNCACHED_SEPARATE_CACHE_KEYS = (
+    "cache_read_tokens",
+    "cache_read_input_tokens",
+    "cacheReadInputTokens",
+    "cachedInputTokens",
+)
+
+
 def extract_tokens(obj):
     inp = out = cache = 0
+    has_cache_key = False
+    separate_cache = False
     if not isinstance(obj, dict):
-        return inp, out, cache
+        return inp, out, cache, has_cache_key, separate_cache
     usage = obj.get("usageMetadata") or obj.get("usage") or obj
     if isinstance(usage, dict):
         inp = int(usage.get("promptTokenCount") or usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
         out = int(usage.get("candidatesTokenCount") or usage.get("output_tokens") or usage.get("completion_tokens") or 0)
-        cache = int(usage.get("cachedContentTokenCount") or usage.get("cache_read_input_tokens") or usage.get("cached_tokens") or 0)
-    return inp, out, cache
+        for source in (usage, obj):
+            if not isinstance(source, dict):
+                continue
+            for key in CACHE_TOKEN_KEYS:
+                if key in source and source[key] is not None:
+                    has_cache_key = True
+                    val = int(source[key] or 0)
+                    if val > 0 and cache == 0:
+                        cache = val
+                        separate_cache = key in UNCACHED_SEPARATE_CACHE_KEYS
+    return inp, out, cache, has_cache_key, separate_cache
+
+
+def extract_model(obj):
+    if not isinstance(obj, dict):
+        return None
+    for source in (obj, obj.get("usageMetadata"), obj.get("usage"), obj.get("metadata")):
+        if isinstance(source, dict):
+            m = source.get("model") or source.get("modelVersion") or source.get("model_name") or source.get("modelId")
+            if isinstance(m, str) and m.strip():
+                return m.strip()
+    return None
 
 
 def scan_jsonl_file(path: Path):
@@ -86,7 +124,8 @@ def scan_jsonl_file(path: Path):
                     or fallback_dt
                 )
                 role = str(data.get("role") or data.get("type") or data.get("author") or "").lower()
-                inp, out, cache = extract_tokens(data)
+                inp, out, cache, has_cache_key, separate_cache = extract_tokens(data)
+                model = extract_model(data)
                 is_user = role in ("user", "human", "prompt", "user_message", "user_input")
                 is_response = (inp > 0 or out > 0) or role in ("model", "assistant", "planner_response", "response")
                 if is_user or is_response:
@@ -97,6 +136,9 @@ def scan_jsonl_file(path: Path):
                         "inp": inp,
                         "out": out,
                         "cache": cache,
+                        "has_cache_key": has_cache_key,
+                        "separate_cache": separate_cache,
+                        "model": model,
                     })
     except OSError:
         return []
@@ -190,7 +232,36 @@ def collect_metrics():
     today_inp = sum(e["inp"] for e in today_events)
     today_out = sum(e["out"] for e in today_events)
     today_cache = sum(e["cache"] for e in today_events)
-    cache_ratio = round((today_cache / today_inp * 100), 1) if today_inp > 0 else 0.0
+    cache_available = today_cache > 0 or any(e.get("has_cache_key") for e in today_events)
+    uses_separate_cache = any(e.get("separate_cache") for e in today_events) or today_cache > today_inp
+    if today_cache > 0:
+        denom = (today_inp + today_cache) if uses_separate_cache else today_inp
+        cache_ratio = round((today_cache / denom * 100), 1) if denom > 0 else 0.0
+    else:
+        cache_ratio = 0.0
+
+    first_active_today = (
+        min(e["ts"] for e in today_events).strftime("%I:%M %p").lstrip("0")
+        if today_events
+        else "—"
+    )
+
+    model_buckets = {}
+    for e in today_events:
+        m = e.get("model")
+        if not m:
+            continue
+        bucket = model_buckets.setdefault(
+            m, {"model": m, "turns": 0, "inp": 0, "out": 0, "cache": 0, "tokens": 0}
+        )
+        bucket["turns"] += 1
+        bucket["inp"] += e["inp"]
+        bucket["out"] += e["out"]
+        bucket["cache"] += e["cache"]
+        bucket["tokens"] += e["inp"] + e["out"]
+    models_today = sorted(
+        model_buckets.values(), key=lambda x: (x["tokens"], x["turns"]), reverse=True
+    )
 
     daily = {}
     for i in range(6, -1, -1):
@@ -221,6 +292,9 @@ def collect_metrics():
         "today_out": today_out,
         "today_cache": today_cache,
         "cache_ratio": cache_ratio,
+        "cache_available": cache_available,
+        "first_active_today": first_active_today,
+        "models_today": models_today,
         "daily_7d": daily_7d,
         "cli_running": cli_on,
         "ide_running": ide_on,
