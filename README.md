@@ -33,7 +33,8 @@ Repository: [https://github.com/MonowarHusain/agy-monitor](https://github.com/Mo
   - **Today's Prompts** with first-active timestamp and active model count.
   - **Today's Tokens** formatted compactly (`1.64M`, `449K`, with exact figures in subtitles/tooltips) plus a two-tone **Input % vs. Output %** split bar.
   - **Prompt Cache & Models** displaying cache hit rate (`N/A` when cache counters are absent in local logs) alongside per-model turn and token breakdowns for today.
-- **Interactive 7-Day Activity & Recent Sessions:** Features a working **[Turns | Tokens]** toggle with compact bar labels and a **Recent Sessions** table (`Session`, `Source`, `Turns`, `Tokens`, `Last Active`) indexed from `~/.gemini`.
+- **Interactive 7D / 30D / 1Y Activity & Recent Sessions:** Features both **[ 7D | 30D | 1Y ]** range and **[ Turns | Tokens ]** metric toggles—rendering 7 daily bars (`7D`), 30 compact daily bars (`30D`), or 12 trailing monthly bars (`YYYY-MM`) with a 1-year summary bar (Total Prompts, Total Tokens, Active Days, Peak Day)—plus a **Recent Sessions** table (`Session`, `Source`, `Turns`, `Tokens`, `Last Active`) indexed from `~/.gemini`.
+- **Persistent 365-Day SQLite Ledger (`~/.agy-monitor/history.db`):** Upserts daily rollups from the last 35 days of `.jsonl` transcripts into a local `daily_metrics` SQLite table and retains 365 days of history beyond `~/.gemini/`'s 30-day sweep.
 
 ---
 
@@ -42,16 +43,19 @@ Repository: [https://github.com/MonowarHusain/agy-monitor](https://github.com/Mo
 `agy-monitor` runs as a single lightweight Python process (`monitor.py`) with zero external dependencies beyond `rumps` and `pyobjc-framework-Cocoa`:
 
 1. **Incremental JSONL Log Scanning (`~/.gemini/**/*.jsonl`)**
-   - Recursively inspects `.jsonl` files under `~/.gemini/` modified within the last 7 days.
+   - Recursively inspects `.jsonl` files under `~/.gemini/` modified within the last **35 days** (capturing logs before `~/.gemini/`'s 30-day retention sweep).
    - Uses an in-memory `(st_mtime, st_size)` stat cache (`_stat_cache` / `_parsed_cache`) so unchanged files are never re-parsed on subsequent 15-second ticks.
-   - Unifies turn counting (`user_turns if user_turns > 0 else response_turns`) across the 5-hour window, daily totals, and all 7-day chart buckets.
+   - Unifies turn counting (`user_turns if user_turns > 0 else response_turns`) across the 5-hour window, daily totals, and all daily/monthly chart buckets.
    - Normalizes timestamps (`timestamp`, `created_at`, `createTime`, `time`, or file `mtime` fallback), user turn roles (`user`, `human`, `prompt`, `user_message`, `user_input`), `model` identifiers, and extended cache token fields (`cachedContentTokenCount`, `cacheReadInputTokens`, `cachedInputTokens`, `cache_read_input_tokens`, `cached_tokens`, `cache_read_tokens`).
-2. **Local Brain Session Indexing & Read-Only SQLite Inspection**
+2. **365-Day SQLite Rollup Ledger (`~/.agy-monitor/history.db`)**
+   - Maintains a `daily_metrics` table (`date`, `turns`, `inp`, `out`, `cache`, `models_json`, `updated_at`) protected by a thread lock, upserting aggregated daily counts and pruning rows older than 365 days.
+   - Builds `daily_365d` (365 contiguous days) and `monthly_12m` (12 trailing `YYYY-MM` months) directly from the persistent ledger.
+3. **Local Brain Session Indexing & Read-Only SQLite Inspection**
    - Scans session directories under `~/.gemini/antigravity/brain/`, `~/.gemini/antigravity-ide/brain/`, and `~/.gemini/antigravity-cli/brain/` (plus standalone `.jsonl` folders and read-only `?mode=ro` `.db` files).
    - Extracts clean session titles from `task.md` headings, metadata JSON, `USER_INPUT` prompts, or folder names, along with `CLI`/`IDE` source, turn count, token total, and relative last-active timestamps (`5m ago`, `2h ago`).
-3. **Live Process Detection (`ps -axo comm`)**
+4. **Live Process Detection (`ps -axo comm`)**
    - Inspects running macOS command names via `ps -axo comm` to report whether `agy` CLI (`agy` / `.../agy`) and Antigravity IDE (`antigravity`) are currently running.
-4. **Dual-Loop Runtime (`ThreadingHTTPServer` + `rumps`)**
+5. **Dual-Loop Runtime (`ThreadingHTTPServer` + `rumps`)**
    - Spawns a daemon thread running Python's `ThreadingHTTPServer` bound strictly to `127.0.0.1:4599` to serve the dashboard HTML (`GET /`) and telemetry JSON (`GET /api/stats`).
    - Runs `AgyMenuBarApp` (`rumps.App`) on the main Cocoa thread with a `@rumps.timer(15)` refresh loop.
 
@@ -204,7 +208,16 @@ The embedded `ThreadingHTTPServer` listens exclusively on `127.0.0.1:4599`.
     { "date": "2026-11-28", "turns": 24, "tokens": 2332326 },
     { "date": "2026-11-29", "turns": 36, "tokens": 7525474 },
     { "date": "2026-11-30", "turns": 0, "tokens": 0 },
-    { "date": "2026-12-01", "turns": 20, "tokens": 2063014 }
+    { "date": "2026-12-01", "turns": 28, "tokens": 3290566 }
+  ],
+  "daily_365d": [
+    { "date": "2025-12-02", "turns": 0, "inp": 0, "out": 0, "cache": 0, "tokens": 0 },
+    { "date": "2026-12-01", "turns": 28, "inp": 2645316, "out": 645250, "cache": 22600829, "tokens": 3290566 }
+  ],
+  "monthly_12m": [
+    { "month": "2026-01", "turns": 0, "tokens": 0, "inp": 0, "out": 0, "cache": 0, "active_days": 0 },
+    { "month": "2026-11", "turns": 997, "tokens": 274239652, "inp": 239451290, "out": 34788362, "cache": 7066789186, "active_days": 21 },
+    { "month": "2026-12", "turns": 28, "tokens": 3290566, "inp": 2645316, "out": 645250, "cache": 22600829, "active_days": 1 }
   ],
   "cli_running": true,
   "ide_running": true,
