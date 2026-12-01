@@ -1,0 +1,373 @@
+import json
+import re
+import sqlite3
+import subprocess
+import threading
+import webbrowser
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import rumps
+
+GEMINI_DIR = Path.home() / ".gemini"
+PORT = 4599
+WINDOW_HOURS = 5
+
+_stat_cache = {}
+_parsed_cache = {}
+
+
+def parse_timestamp(val):
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        if val > 1e12:
+            val /= 1000.0
+        try:
+            return datetime.fromtimestamp(val, tz=timezone.utc).astimezone()
+        except Exception:
+            return None
+    if isinstance(val, str):
+        s = val.strip()
+        if s.isdigit():
+            return parse_timestamp(float(s))
+        try:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone()
+        except Exception:
+            return None
+    return None
+
+
+def extract_tokens(obj):
+    inp = out = cache = 0
+    if not isinstance(obj, dict):
+        return inp, out, cache
+    usage = obj.get("usageMetadata") or obj.get("usage") or obj
+    if isinstance(usage, dict):
+        inp = int(usage.get("promptTokenCount") or usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+        out = int(usage.get("candidatesTokenCount") or usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+        cache = int(usage.get("cachedContentTokenCount") or usage.get("cache_read_input_tokens") or usage.get("cached_tokens") or 0)
+    return inp, out, cache
+
+
+def scan_jsonl_file(path: Path):
+    try:
+        st = path.stat()
+    except OSError:
+        return []
+    key = str(path)
+    sig = (st.st_mtime, st.st_size)
+    if _stat_cache.get(key) == sig:
+        return _parsed_cache.get(key, [])
+
+    events = []
+    fallback_dt = datetime.fromtimestamp(st.st_mtime).astimezone()
+    try:
+        with path.open("r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+
+                ts = (
+                    parse_timestamp(data.get("timestamp"))
+                    or parse_timestamp(data.get("created_at"))
+                    or parse_timestamp(data.get("createTime"))
+                    or parse_timestamp(data.get("time"))
+                    or fallback_dt
+                )
+                role = str(data.get("role") or data.get("type") or data.get("author") or "").lower()
+                inp, out, cache = extract_tokens(data)
+                is_turn = role in ("user", "human", "prompt", "user_message") or (inp > 0 or out > 0)
+                if is_turn:
+                    events.append({
+                        "ts": ts,
+                        "is_user": role in ("user", "human", "prompt", "user_message") or (inp == 0 and out == 0),
+                        "inp": inp,
+                        "out": out,
+                        "cache": cache,
+                    })
+    except OSError:
+        return []
+
+    _stat_cache[key] = sig
+    _parsed_cache[key] = events
+    return events
+
+
+def read_recent_sessions():
+    sessions = []
+    if not GEMINI_DIR.exists():
+        return sessions
+    for db_path in GEMINI_DIR.rglob("*.db"):
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            cur = conn.cursor()
+            cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            tables = [r[0] for r in cur.fetchall()]
+            for tbl in tables:
+                if not re.match(r"^[A-Za-z0-9_]+$", tbl):
+                    continue
+                cur.execute(f"PRAGMA table_info({tbl})")
+                cols = [c[1] for c in cur.fetchall()]
+                title_col = next((c for c in cols if "title" in c.lower() or "summary" in c.lower() or "name" in c.lower()), None)
+                time_col = next((c for c in cols if "time" in c.lower() or "updated" in c.lower() or "created" in c.lower()), None)
+                if title_col:
+                    q = f"SELECT {title_col}" + (f", {time_col}" if time_col else "") + f" FROM {tbl} LIMIT 15"
+                    for row in cur.execute(q):
+                        if row[0]:
+                            sessions.append({
+                                "title": str(row[0])[:64],
+                                "updated": str(row[1]) if len(row) > 1 and row[1] else "Recent",
+                            })
+            conn.close()
+        except Exception:
+            continue
+    return sessions[:10]
+
+
+def check_running_processes():
+    try:
+        out = subprocess.check_output(["ps", "-axo", "comm"], text=True)
+        lines = [l.strip().lower() for l in out.splitlines()]
+        cli_running = any(l.endswith("/agy") or l == "agy" for l in lines)
+        ide_running = any("antigravity" in l for l in lines)
+        return cli_running, ide_running
+    except Exception:
+        return False, False
+
+
+def collect_metrics():
+    now = datetime.now().astimezone()
+    window_start = now - timedelta(hours=WINDOW_HOURS)
+    today_str = now.strftime("%Y-%m-%d")
+    seven_days_ago = now - timedelta(days=7)
+
+    all_events = []
+    if GEMINI_DIR.exists():
+        for p in GEMINI_DIR.rglob("*.jsonl"):
+            try:
+                if datetime.fromtimestamp(p.stat().st_mtime).astimezone() >= seven_days_ago:
+                    all_events.extend(scan_jsonl_file(p))
+            except OSError:
+                continue
+
+    window_events = [e for e in all_events if e["ts"] >= window_start]
+    window_turns = sum(1 for e in window_events if e["is_user"]) or len(window_events)
+
+    if window_events:
+        oldest = min(e["ts"] for e in window_events)
+        reset_at = oldest + timedelta(hours=WINDOW_HOURS)
+        rem = max(timedelta(0), reset_at - now)
+        hrs, rem_sec = divmod(int(rem.total_seconds()), 3600)
+        mins = rem_sec // 60
+        reset_countdown = f"{hrs}h {mins:02d}m"
+        reset_clock = reset_at.strftime("%I:%M %p")
+    else:
+        reset_countdown = "Ready (Full)"
+        reset_clock = "—"
+
+    today_events = [e for e in all_events if e["ts"].strftime("%Y-%m-%d") == today_str]
+    today_turns = sum(1 for e in today_events if e["is_user"]) or len(today_events)
+    today_inp = sum(e["inp"] for e in today_events)
+    today_out = sum(e["out"] for e in today_events)
+    today_cache = sum(e["cache"] for e in today_events)
+    cache_ratio = round((today_cache / today_inp * 100), 1) if today_inp > 0 else 0.0
+
+    daily = {}
+    for i in range(6, -1, -1):
+        d = (now - timedelta(days=i)).strftime("%Y-%m-%d")
+        daily[d] = {"date": d, "turns": 0, "tokens": 0}
+    for e in all_events:
+        d = e["ts"].strftime("%Y-%m-%d")
+        if d in daily:
+            daily[d]["turns"] += 1 if e["is_user"] else 0
+            daily[d]["tokens"] += e["inp"] + e["out"]
+
+    cli_on, ide_on = check_running_processes()
+    return {
+        "updated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "window_turns": window_turns,
+        "reset_countdown": reset_countdown,
+        "reset_clock": reset_clock,
+        "today_turns": today_turns,
+        "today_inp": today_inp,
+        "today_out": today_out,
+        "today_cache": today_cache,
+        "cache_ratio": cache_ratio,
+        "daily_7d": list(daily.values()),
+        "cli_running": cli_on,
+        "ide_running": ide_on,
+        "sessions": read_recent_sessions(),
+    }
+
+
+HTML_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AGY // LOCAL TELEMETRY</title>
+  <style>
+    :root { --bg: #0d1117; --panel: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e; --accent: #3fb950; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 20px; }
+    h1 { font-size: 15px; margin: 0; letter-spacing: 0.08em; }
+    .badge { padding: 3px 8px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px; }
+    .on { color: var(--accent); border-color: var(--accent); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 14px; }
+    .label { color: var(--muted); font-size: 11px; text-transform: uppercase; margin-bottom: 6px; }
+    .val { font-size: 22px; font-weight: 700; }
+    .sub { color: var(--muted); font-size: 11px; margin-top: 4px; }
+    .section { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 16px; margin-bottom: 20px; }
+    .bars { display: flex; align-items: flex-end; gap: 12px; height: 130px; padding-top: 16px; }
+    .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .bar { width: 100%; max-width: 44px; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 4px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>◈ ANTIGRAVITY // MAC LOCAL TELEMETRY</h1>
+    <div id="status-badges"></div>
+  </header>
+  <div class="grid" id="kpi-grid"></div>
+  <div class="section">
+    <div class="label">7-Day Prompt Activity</div>
+    <div class="bars" id="chart"></div>
+  </div>
+  <div class="section">
+    <div class="label">Recent Local Sessions (~/.gemini)</div>
+    <table>
+      <thead><tr><th>Session Summary</th><th>Last Seen</th></tr></thead>
+      <tbody id="sessions-body"></tbody>
+    </table>
+  </div>
+  <script>
+    async function refresh() {
+      const res = await fetch('/api/stats');
+      const d = await res.json();
+      document.getElementById('status-badges').innerHTML = `
+        <span class="badge ${d.cli_running ? 'on' : ''}">CLI: ${d.cli_running ? 'ACTIVE' : 'IDLE'}</span>
+        <span class="badge ${d.ide_running ? 'on' : ''}">IDE: ${d.ide_running ? 'ACTIVE' : 'IDLE'}</span>
+        <span class="badge">SYNC: ${d.updated_at}</span>
+      `;
+      document.getElementById('kpi-grid').innerHTML = `
+        <div class="card"><div class="label">5h Rolling Window</div><div class="val">${d.window_turns} turns</div><div class="sub">Window resets: ${d.reset_countdown} (${d.reset_clock})</div></div>
+        <div class="card"><div class="label">Today's Prompts</div><div class="val">${d.today_turns}</div><div class="sub">Local JSONL transcript turns</div></div>
+        <div class="card"><div class="label">Today's Tokens</div><div class="val">${(d.today_inp + d.today_out).toLocaleString()}</div><div class="sub">In: ${d.today_inp.toLocaleString()} · Out: ${d.today_out.toLocaleString()}</div></div>
+        <div class="card"><div class="label">Prompt Cache Hit</div><div class="val">${d.cache_ratio}%</div><div class="sub">${d.today_cache.toLocaleString()} cached tokens</div></div>
+      `;
+      const maxT = Math.max(1, ...d.daily_7d.map(x => x.turns));
+      document.getElementById('chart').innerHTML = d.daily_7d.map(x => `
+        <div class="bar-col">
+          <div class="sub">${x.turns}</div>
+          <div class="bar" style="height:${Math.max(4, Math.round((x.turns / maxT) * 90))}px"></div>
+          <div class="sub">${x.date.slice(5)}</div>
+        </div>
+      `).join('');
+      document.getElementById('sessions-body').innerHTML = d.sessions.length
+        ? d.sessions.map(s => `<tr><td>${s.title}</td><td>${s.updated}</td></tr>`).join('')
+        : '<tr><td colspan="2" style="color:#8b949e">No SQLite session summaries indexed yet.</td></tr>';
+    }
+    refresh();
+    setInterval(refresh, 15000);
+  </script>
+</body>
+</html>
+"""
+
+
+class TelemetryHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/api/stats":
+            data = collect_metrics()
+            payload = json.dumps(data).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        else:
+            body = HTML_PAGE.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        return
+
+
+def start_web_server():
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), TelemetryHandler)
+    server.serve_forever()
+
+
+class AgyMenuBarApp(rumps.App):
+    def __init__(self):
+        super().__init__("◈ --", quit_button=None)
+        self.window_item = rumps.MenuItem("5h Window: Scanning...")
+        self.reset_item = rumps.MenuItem("Window Reset: --")
+        self.today_item = rumps.MenuItem("Today: --")
+        self.tokens_item = rumps.MenuItem("Tokens: --")
+        self.proc_item = rumps.MenuItem("Status: --")
+        self.menu = [
+            self.window_item,
+            self.reset_item,
+            rumps.separator,
+            self.today_item,
+            self.tokens_item,
+            self.proc_item,
+            rumps.separator,
+            rumps.MenuItem("Open Telemetry Dashboard", callback=self.open_dashboard),
+            rumps.MenuItem("Refresh Now", callback=self.manual_refresh),
+            rumps.separator,
+            rumps.MenuItem("Quit", callback=rumps.quit_application),
+        ]
+        self.refresh_ui()
+
+    @rumps.timer(15)
+    def on_tick(self, _):
+        self.refresh_ui()
+
+    def manual_refresh(self, _):
+        self.refresh_ui()
+
+    def open_dashboard(self, _):
+        webbrowser.open(f"http://127.0.0.1:{PORT}")
+
+    def refresh_ui(self):
+        s = collect_metrics()
+        if s["window_turns"] > 0:
+            self.title = f"◈ {s['window_turns']}t · {s['reset_countdown']}"
+        else:
+            self.title = "◈ Ready"
+
+        self.window_item.title = f"5h Rolling Window: {s['window_turns']} turns"
+        self.reset_item.title = f"Next Window Reset: {s['reset_countdown']} ({s['reset_clock']})"
+        self.today_item.title = f"Today's Prompts: {s['today_turns']}"
+        self.tokens_item.title = f"Today's Tokens: {s['today_inp'] + s['today_out']:,} ({s['cache_ratio']}% cached)"
+        cli_tag = "ON" if s["cli_running"] else "OFF"
+        ide_tag = "ON" if s["ide_running"] else "OFF"
+        self.proc_item.title = f"Processes — CLI: {cli_tag} | IDE: {ide_tag}"
+
+
+if __name__ == "__main__":
+    t = threading.Thread(target=start_web_server, daemon=True)
+    t.start()
+    AgyMenuBarApp().run()
