@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3.9%2B-3fb950?style=flat-square&logo=python&logoColor=white)](#installation-on-macos)
 [![Dashboard](https://img.shields.io/badge/dashboard-127.0.0.1%3A4599-161b22?style=flat-square)](#local-api-reference)
 
-**`agy-monitor`** is a purpose-built, local-first macOS menu bar indicator and web telemetry dashboard for **Google Antigravity CLI (`agy`)** and **Antigravity IDE**. It tracks rolling 5-hour usage windows, prompt turns, token consumption, prompt cache hit rates, 7-day activity trends, live process status, and recent local sessions directly from `~/.gemini/`.
+**`agy-monitor`** is a purpose-built, local-first macOS menu bar indicator and web telemetry dashboard for **Google Antigravity CLI (`agy`)** and **Antigravity IDE**. It tracks rolling 5-hour usage windows, prompt turns, token consumption, prompt cache hit rates, up to 1 year (365 days) of historical activity trends, live process status, and recent local sessions directly from `~/.gemini/`.
 
 Repository: [https://github.com/MonowarHusain/agy-monitor](https://github.com/MonowarHusain/agy-monitor)
 
@@ -33,7 +33,7 @@ Repository: [https://github.com/MonowarHusain/agy-monitor](https://github.com/Mo
   - **Today's Prompts** with first-active timestamp and active model count.
   - **Today's Tokens** formatted compactly (`1.64M`, `449K`, with exact figures in subtitles/tooltips) plus a two-tone **Input % vs. Output %** split bar.
   - **Prompt Cache & Models** displaying cache hit rate (`N/A` when cache counters are absent in local logs) alongside per-model turn and token breakdowns for today.
-- **Interactive 7D / 30D / 1Y Activity & Recent Sessions:** Features both **[ 7D | 30D | 1Y ]** range and **[ Turns | Tokens ]** metric toggles—rendering 7 daily bars (`7D`), 30 compact daily bars (`30D`), or 12 trailing monthly bars (`YYYY-MM`) with a 1-year summary bar (Total Prompts, Total Tokens, Active Days, Peak Day)—plus a **Recent Sessions** table (`Session`, `Source`, `Turns`, `Tokens`, `Last Active`) indexed from `~/.gemini`.
+- **Interactive Historical Activity (`7D` / `30D` / `1Y`) & Recent Sessions:** View **up to 1 year (365 days) of historical telemetry data** across **`7D`**, **`30D`**, and **`1Y`** range views with **Turns** and **Tokens** toggles—rendering 7 daily bars (`7D`), 30 compact daily bars (`30D`), or 12 trailing monthly bars (`YYYY-MM`) with a 1-year summary bar (Total Prompts, Total Tokens, Active Days, Peak Day)—plus a **Recent Sessions** table (`Session`, `Source`, `Turns`, `Tokens`, `Last Active`) indexed from `~/.gemini`.
 - **Persistent 365-Day SQLite Ledger (`~/.agy-monitor/history.db`):** Upserts daily rollups from the last 35 days of `.jsonl` transcripts into a local `daily_metrics` SQLite table and retains 365 days of history beyond `~/.gemini/`'s 30-day sweep.
 
 ---
@@ -69,6 +69,7 @@ Repository: [https://github.com/MonowarHusain/agy-monitor](https://github.com/Mo
 | **Today's Prompts** | Unified turn count whose local date matches today (`YYYY-MM-DD`), plus `first_active_today`. | Total prompt turns recorded since local midnight alongside the time of your first logged turn today. |
 | **Input vs. Output Tokens** | Sum of `promptTokenCount` / `input_tokens` / `prompt_tokens` (`today_inp`) and `candidatesTokenCount` / `output_tokens` / `completion_tokens` (`today_out`) for today. | Volume of context sent into Antigravity models (**Input**) versus tokens generated back (**Output**), visualized with compact totals and a two-tone percentage split bar. |
 | **Prompt Cache Hit % & Models** | Cache ratio computed from `cachedContentTokenCount`, `cacheReadInputTokens`, `cachedInputTokens`, `cache_read_input_tokens`, `cached_tokens`, or `cache_read_tokens`; shows `N/A` if cache counters are absent. | Percentage of input context served from prompt cache rather than re-processed, paired with a per-model turn and token summary (`models_today`). |
+| **Historical Activity (`7D` / `30D` / `1Y`)** | Daily rollups persisted in `~/.agy-monitor/history.db` (`daily_365d`) and aggregated into 12 trailing months (`monthly_12m`). | **Up to 1 year (365 days) of historical telemetry data**, viewable across **`7D`**, **`30D`**, and **`1Y`** range views with **Turns** and **Tokens** toggles. |
 
 ---
 
